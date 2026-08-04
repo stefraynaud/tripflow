@@ -208,6 +208,8 @@ def render_trip(settings, output_template: str, args: argparse.Namespace,
         raise SystemExit(f"invalid --output/output template {output_template!r}: {exc}") from None
     settings = copy.copy(settings)
     settings.output = output
+    if active_trip.color:
+        settings.theme_colors = {**settings.theme_colors, "trail": active_trip.color, "point": active_trip.color}
 
     def resolve_trip(trip: Trip, cache_override: Path | None = None):
         if trip.stops is not None:
