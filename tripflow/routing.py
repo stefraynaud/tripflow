@@ -1,0 +1,150 @@
+# Copyright 2026 Stephane Raynaud
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+from __future__ import annotations
+
+import logging
+
+import numpy as np
+
+from .model import Route, Step
+
+logger = logging.getLogger(__name__)
+
+
+def _geod():
+    from pyproj import Geod
+    return Geod(ellps="WGS84")
+
+
+def _cumulative_km(lon: np.ndarray, lat: np.ndarray) -> np.ndarray:
+    geod = _geod()
+    if len(lon) < 2:
+        return np.zeros(len(lon))
+    _, _, dist_m = geod.inv(lon[:-1], lat[:-1], lon[1:], lat[1:])
+    return np.concatenate([[0.0], np.cumsum(dist_m) / 1000.0])
+
+
+def _great_circle_points(lon1, lat1, lon2, lat2, n: int) -> list[tuple[float, float]]:
+    geod = _geod()
+    if n <= 0:
+        return []
+    return geod.npts(lon1, lat1, lon2, lat2, n)
+
+
+def build_flight_segment(a: Step, b: Step, points_per_100km: int, arc_height: float) -> list[tuple[float, float]]:
+    geod = _geod()
+    _, _, dist_m = geod.inv(a.lon, a.lat, b.lon, b.lat)
+    n = max(4, int(dist_m / 1000.0 / 100.0 * points_per_100km))
+    pts = [(a.lon, a.lat)] + _great_circle_points(a.lon, a.lat, b.lon, b.lat, n) + [(b.lon, b.lat)]
+    if arc_height <= 0 or len(pts) < 3:
+        return pts
+    # bow the path outward (perpendicular to the chord) to look like a flight arc
+    lons = np.array([p[0] for p in pts])
+    lats = np.array([p[1] for p in pts])
+    t = np.linspace(0, 1, len(pts))
+    bulge = np.sin(t * np.pi) * arc_height * max(dist_m / 1000.0, 1.0) / 111.0
+    dx, dy = lons[-1] - lons[0], lats[-1] - lats[0]
+    norm = np.hypot(dx, dy) or 1.0
+    perp_x, perp_y = -dy / norm, dx / norm
+    lons = lons + perp_x * bulge
+    lats = lats + perp_y * bulge
+    return list(zip(lons.tolist(), lats.tolist()))
+
+
+def build_road_segment(a: Step, b: Step, osrm_url: str, profile: str, timeout: float) -> list[tuple[float, float]] | None:
+    import requests
+
+    url = f"{osrm_url.rstrip('/')}/route/v1/{profile}/{a.lon},{a.lat};{b.lon},{b.lat}"
+    try:
+        resp = requests.get(url, params={"overview": "full", "geometries": "geojson"}, timeout=timeout)
+        resp.raise_for_status()
+        data = resp.json()
+        if data.get("code") != "Ok" or not data.get("routes"):
+            raise ValueError(data.get("message", "no route"))
+        coords = data["routes"][0]["geometry"]["coordinates"]
+        logger.debug("OSRM route %s -> %s: %d points", a.address, b.address, len(coords))
+        return [(lon, lat) for lon, lat in coords]
+    except Exception as exc:  # noqa: BLE001 - degrade gracefully to a straight line
+        logger.warning("OSRM routing failed for %s -> %s (%s); falling back to a straight line",
+                        a.address, b.address, exc)
+        return None
+
+
+def build_route(steps: list[Step], mode: str, osrm_url: str, profile: str,
+                 points_per_100km: int, arc_height: float, timeout: float) -> Route:
+    logger.info("building route: %d stops, mode=%s", len(steps), mode)
+    all_lon: list[float] = [steps[0].lon]
+    all_lat: list[float] = [steps[0].lat]
+    waypoint_idx = [0]
+
+    for a, b in zip(steps, steps[1:]):
+        seg: list[tuple[float, float]] | None = None
+        if mode == "road":
+            seg = build_road_segment(a, b, osrm_url, profile, timeout)
+        if seg is None:
+            seg = build_flight_segment(a, b, points_per_100km, arc_height if mode == "flight" else 0.0)
+        # seg includes both endpoints; drop the leading point (already last point added)
+        for lon, lat in seg[1:]:
+            all_lon.append(lon)
+            all_lat.append(lat)
+        waypoint_idx.append(len(all_lon) - 1)
+
+    lon = np.array(all_lon)
+    lat = np.array(all_lat)
+    cumdist = _cumulative_km(lon, lat)
+    logger.debug("route built: %d path points, %.1f km total", len(all_lon), cumdist[-1] if len(cumdist) else 0.0)
+    return Route(lon=lon, lat=lat, cumdist_km=cumdist, waypoint_idx=waypoint_idx)
+
+
+def build_timeline(route: Route, steps: list[Step], fps: int, duration_s: float,
+                    hold_s: float, hold_labeled_only: bool) -> np.ndarray:
+    """Turns "distance travelled" + "dwell at labeled stops" into a
+    per-frame cumulative-distance schedule."""
+    events: list[tuple[str, float, float]] = []  # (kind, target_km, duration_s)
+    prev_km = 0.0
+    for i, wp in enumerate(route.waypoint_idx):
+        km = route.cumdist_km[wp]
+        if km > prev_km:
+            frac = (km - prev_km) / route.total_km if route.total_km else 0
+            events.append(("move", km, frac * duration_s))
+        prev_km = km
+        do_hold = hold_s > 0 and (not hold_labeled_only or steps[i].label)
+        if do_hold and 0 < i < len(route.waypoint_idx) - 1:
+            events.append(("hold", km, hold_s))
+
+    total_s = sum(e[2] for e in events)
+    n_frames = max(2, int(round(total_s * fps)))
+    schedule = np.empty(n_frames)
+    frame_times = np.linspace(0, total_s, n_frames)
+
+    t_cursor = 0.0
+    km_cursor = 0.0
+    ei = 0
+    for fi, t in enumerate(frame_times):
+        while ei < len(events) and t > t_cursor + events[ei][2] + 1e-9:
+            t_cursor += events[ei][2]
+            km_cursor = events[ei][1]
+            ei += 1
+        if ei >= len(events):
+            schedule[fi] = route.total_km
+            continue
+        kind, target_km, dur = events[ei]
+        local_t = t - t_cursor
+        if kind == "hold" or dur <= 0:
+            schedule[fi] = target_km
+        else:
+            frac = min(1.0, local_t / dur)
+            schedule[fi] = km_cursor + (target_km - km_cursor) * frac
+    return schedule

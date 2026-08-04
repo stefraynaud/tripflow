@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tripflow"
+version = "0.1.0"
+description = "Turn a list of addresses into an animated map of the trip between them -- by road or by air."
+requires-python = ">=3.10"
+license = "Apache-2.0"
+dependencies = [
+    "numpy",
+    "matplotlib",
+    "cartopy",
+    "pyproj",
+    "requests",
+    "geopy",
+    "configobj>=5.0",
+    "scipy",
+]
+
+[project.scripts]
+tripflow = "tripflow.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["tripflow*"]
+
+[tool.setuptools.package-data]
+tripflow = ["configspec.ini", "example.cfg"]
