@@ -22,7 +22,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from .config import apply_cli_overrides, load_config
+from .config import apply_cli_overrides, load_config, user_settings_path
 from .pipeline import run
 
 logger = logging.getLogger(__name__)
@@ -71,6 +71,8 @@ def add_bool_override(group: argparse._ArgumentGroup, name: str, dest: str, help
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(
         prog="tripflow",
+        epilog=f"Settings of this computer (OSRM server, geocoding language...) are read from "
+               f"{user_settings_path()}; a config file or a flag overrides them.",
         description="Render an animated map of a trip through a series of addresses. "
                      f"Settings come from a config file (see --config / --init-config; "
                      f"./{DEFAULT_CONFIG_NAME} is used automatically if present and --config "
@@ -90,7 +92,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                          "more than one configured), so each gets its own file.")
     p.add_argument("-c", "--config", type=Path, default=None, metavar="CFG",
                     help="configobj config file to load settings from (.cfg, configobj/INI syntax); "
-                         "the types and defaults for every key live in the package's configspec.ini. "
+                         "the types and defaults for every key live in the package's trips.ini. "
                          f"Defaults to ./{DEFAULT_CONFIG_NAME} if that file exists and neither this nor "
                          "a positional CSV is given")
     p.add_argument("--init-config", type=Path, default=None, metavar="PATH",
@@ -126,12 +128,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     g.add_argument("--lang", dest="lang", default=None, help="preferred language for geocoding results")
 
     g = p.add_argument_group("routing [config: routing] (applies to any trip that doesn't set its own)")
-    g.add_argument("--mode", dest="mode", choices=["road", "flight"], default=None,
-                    help="'road' follows real roads via OSRM (falls back to a curved line if unreachable), "
-                         "'flight' draws a great-circle arc")
+    g.add_argument("--mode", dest="mode", choices=["driving", "walking", "cycling", "flight", "road"], default=None,
+                    help="driving, walking and cycling follow real roads via OSRM (falling back to a straight "
+                         "line if unreachable), 'flight' draws a great-circle arc ('road' means driving)")
     g.add_argument("--osrm-url", dest="osrm_url", default=None, help="OSRM server base URL")
     g.add_argument("--profile", dest="profile", choices=["driving", "walking", "cycling"], default=None,
-                    help="OSRM routing profile (road mode)")
+                    help=argparse.SUPPRESS)  # old spelling of --mode
     g.add_argument("--arc-height", dest="arc_height", type=float, default=None,
                     help="flight mode: how much the great-circle path bows outward (0 = straight line)")
     g.add_argument("--points-per-100km", dest="points_per_100km", type=int, default=None,

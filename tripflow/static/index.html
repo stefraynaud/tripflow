@@ -60,6 +60,9 @@
   .swatch { width: 11px; height: 11px; border-radius: 3px; border: 1px solid var(--line); }
   dialog { background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 12px; }
   dialog::backdrop { background: #0006; }
+  #settings { width: min(560px, 94vw); }
+  #settings h2 { font-size: 14px; margin: 0 0 10px; }
+  #settings-form h2 { margin-top: 16px; text-transform: capitalize; }
   dialog label { display: block; margin-bottom: 6px; color: var(--muted); }
   dialog menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; margin: 14px 0 0; }
   nav .count { color: var(--muted); font-weight: 400; margin-left: 6px; }
@@ -99,6 +102,7 @@
   <select id="picker" aria-label="Open a config file"></select>
   <button id="save">Save</button>
   <button id="save-as">Save as…</button>
+  <button id="gear" title="Settings of this computer, for every config" aria-label="Settings">⚙</button>
   <span id="status" role="status"></span>
   <span class="spacer"></span>
   <button data-run="check" title="Geocode and build routes without rendering">Check</button>
@@ -124,6 +128,18 @@
     </div>
   </section>
 </main>
+<dialog id="settings">
+  <form method="dialog">
+    <h2>Settings of this computer</h2>
+    <p class="help">Used by every config that doesn't set them itself, here and on the command line.<br>
+      <span id="settings-path"></span></p>
+    <div id="settings-form"></div>
+    <menu>
+      <button value="cancel" formnovalidate>Cancel</button>
+      <button value="save" class="primary">Save settings</button>
+    </menu>
+  </form>
+</dialog>
 <dialog id="naming">
   <form method="dialog">
     <label for="name">File name</label>
@@ -182,16 +198,19 @@ function entryNames(section) {
   return [...new Set([...builtIn, ...own])];
 }
 
-function lookup(path) {
-  return path.reduce((node, key) => node?.[key], state.values);
+// Where a form field reads and writes: the edited config, unless told otherwise.
+const config = { prefix: "", get values() { return state.values; }, changed: touched };
+
+function lookup(path, values = state.values) {
+  return path.reduce((node, key) => node?.[key], values);
 }
 
-function assign(path, value) {
-  let node = state.values;
+function assign(path, value, store = config) {
+  let node = store.values;
   for (const key of path.slice(0, -1)) node = node[key] ??= {};
   if (value === undefined) delete node[path.at(-1)];
   else node[path.at(-1)] = value;
-  touched();
+  store.changed();
 }
 
 // Drop sections left empty by resets, but keep user entries (trips, themes).
@@ -208,15 +227,15 @@ function pruned() {
 
 const shown = (v) => Array.isArray(v) ? v.join(" × ") : v === true ? "on" : v === false ? "off" : v ?? "none";
 
-function field(path, key, spec) {
-  const id = path.join("/");
-  const value = lookup(path);
+function field(path, key, spec, store = config) {
+  const id = store.prefix + path.join("/");
+  const value = lookup(path, store.values);
   const box = el("div", { className: "field" });
   const label = el("label", { htmlFor: id, title: spec.help }, key.replaceAll("_", " "));
   const reset = el("button", { type: "button", className: "link", title: "Back to default", textContent: "↺" });
   const refresh = (v) => box.classList.toggle("set", v !== undefined);
-  const set = (v) => { assign(path, v); refresh(v); };
-  reset.onclick = () => { assign(path, undefined); box.replaceWith(field(path, key, spec)); };
+  const set = (v) => { assign(path, v, store); refresh(v); };
+  reset.onclick = () => { assign(path, undefined, store); box.replaceWith(field(path, key, spec, store)); };
   box.append(label);
   refresh(value);
 
@@ -274,8 +293,15 @@ function field(path, key, spec) {
   return box;
 }
 
-const grid = (path, fields) =>
-  el("div", { className: "fields" }, ...Object.entries(fields).map(([k, s]) => field([...path, k], k, s)));
+const grid = (path, fields, store) =>
+  el("div", { className: "fields" }, ...Object.entries(fields).map(([k, s]) => field([...path, k], k, s, store)));
+
+// User settings are edited behind the gear; a config only shows those it sets itself.
+const inConfig = (path, fields) => Object.fromEntries(Object.entries(fields)
+  .filter(([key, spec]) => !spec.user || lookup([...path, key]) !== undefined));
+
+const hasContent = (path, spec) => Object.keys(inConfig(path, spec.fields)).length > 0
+  || Object.entries(spec.sections).some(([name, sub]) => name === "__many__" || hasContent([...path, name], sub));
 
 function card(title, help, ...content) {
   const head = typeof title === "string" ? el("h2", {}, title) : title;
@@ -284,7 +310,10 @@ function card(title, help, ...content) {
 }
 
 function sectionCards(path, title, spec) {
-  const cards = Object.keys(spec.fields).length ? [card(title, spec.help, grid(path, spec.fields))] : [];
+  const fields = inConfig(path, spec.fields);
+  const overrides = Object.values(fields).some((f) => f.user)
+    ? "This file sets values that replace your settings (⚙); ↺ removes them." : "";
+  const cards = Object.keys(fields).length ? [card(title, overrides || spec.help, grid(path, fields))] : [];
   for (const [name, sub] of Object.entries(spec.sections)) cards.push(...sectionCards([...path, name], name, sub));
   return cards;
 }
@@ -399,7 +428,9 @@ function collectionCards(section, spec) {
 function render() {
   const { sections } = state.spec;
   // trips first: it is what gets edited most
-  const tabs = Object.keys(sections).sort((a, b) => (b === "trips") - (a === "trips"));
+  const tabs = Object.keys(sections).filter((name) => hasContent([name], sections[name]))
+    .sort((a, b) => (b === "trips") - (a === "trips"));
+  if (!tabs.includes(state.tab)) state.tab = "trips";
   $("tabs").replaceChildren(...tabs.map((name) => {
     const tab = el("button", { type: "button", role: "tab", "aria-selected": String(name === state.tab) }, name);
     if (name === "trips") tab.append(el("span", { className: "count" }, String(entryNames(name).length)));
@@ -409,6 +440,24 @@ function render() {
   const spec = sections[state.tab];
   $("form").replaceChildren(...("__many__" in spec.sections
     ? collectionCards(state.tab, spec) : sectionCards([state.tab], state.tab, spec)));
+}
+
+async function openSettings() {
+  const { values, path } = await api("/api/settings");
+  const store = { prefix: "settings:", values, changed: () => {} };
+  $("settings-path").textContent = path;
+  $("settings-form").replaceChildren(...Object.entries(state.spec.sections).flatMap(([name, section]) => {
+    const fields = Object.fromEntries(Object.entries(section.fields).filter(([, spec]) => spec.user));
+    return Object.keys(fields).length ? [el("h2", {}, name), grid([name], fields, store)] : [];
+  }));
+  $("settings").returnValue = "";
+  $("settings").onclose = guard(async () => {
+    if ($("settings").returnValue !== "save") return;
+    const kept = Object.entries(values).filter(([, section]) => Object.keys(section).length);
+    await api("/api/settings", { values: Object.fromEntries(kept) });
+    status("settings saved");
+  });
+  $("settings").showModal();
 }
 
 function fillPicker() {
@@ -506,6 +555,10 @@ const guard = (action) => async (...args) => {
 
 $("save").onclick = guard(() => save());
 $("save-as").onclick = askName;
+$("gear").onclick = guard(openSettings);
+$("settings").onkeydown = (e) => {
+  if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); $("settings").close("save"); }
+};
 $("quit").onclick = guard(async () => {
   const lost = [state.dirty && "unsaved changes", !$("cancel").disabled && "the running render"].filter(Boolean);
   if (lost.length && !confirm(`Quit and lose ${lost.join(" and ")}?`)) return;

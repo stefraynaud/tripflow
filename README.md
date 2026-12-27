@@ -85,7 +85,7 @@ tripflow --web -c FOLDER/trips.cfg    # opens that file first
 Opens a local page (127.0.0.1 only) to edit the `.cfg` files, check them, and
 render snapshots or animations. `--port` and `--no-browser` adjust how it
 starts; the Quit button (or Ctrl+C) stops it. The forms are generated from
-[`tripflow/configspec.ini`](tripflow/configspec.ini), so types, choices and
+[`tripflow/trips.ini`](tripflow/trips.ini), so types, choices and
 defaults always match the command line. Relative paths in a config start at
 `FOLDER`, or at the folder of `--config`.
 
@@ -93,7 +93,7 @@ defaults always match the command line. Relative paths in a config start at
 
 Config files use [configobj](https://configobj.readthedocs.io/) INI syntax.
 Every available key, its type, and its default lives in
-[`tripflow/configspec.ini`](tripflow/configspec.ini) — anything you omit
+[`tripflow/trips.ini`](tripflow/trips.ini) — anything you omit
 falls back to that default, and any matching `--flag` on the command line
 overrides both for that run. A minimal config with two trips:
 
@@ -128,6 +128,18 @@ more than once (e.g. a round trip back to the start). It can also be a path
 to a CSV/TSV file instead (same `address`/`label` columns as the quick
 one-off mode) -- if the value is an existing file, tripflow loads stops from
 there rather than parsing it as inline text.
+
+### Settings of your computer
+
+The OSRM server (`routing.osrm_url`, `osrm_timeout`, `points_per_100km`) and
+the geocoding options (`geocoding.user_agent`, `lang`) can be set once, in a
+user settings file whose location `tripflow --help` shows (or in the web
+interface, behind ⚙). Their types and defaults are in
+[`tripflow/settings.ini`](tripflow/settings.ini), those of trip configs in
+`trips.ini`. A trip config or a flag still overrides them.
+
+`routing.mode` is `driving`, `walking`, `cycling` or `flight`. The public OSRM
+server only routes cars: walking and cycling need another `osrm_url`.
 
 ### Themes
 

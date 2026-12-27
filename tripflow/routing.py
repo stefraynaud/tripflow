@@ -91,17 +91,21 @@ def build_road_segment(a: Step, b: Step, osrm_url: str, profile: str, timeout: f
         return None
 
 
-def build_route(steps: list[Step], mode: str, osrm_url: str, profile: str,
-                 points_per_100km: int, arc_height: float, timeout: float) -> Route:
+def build_route(steps: list[Step], mode: str, osrm_url: str, points_per_100km: int,
+                 arc_height: float, timeout: float) -> Route:
+    """`mode` is "flight", or the OSRM profile of a road trip."""
     logger.info("building route: %d stops, mode=%s", len(steps), mode)
+    if mode in ("walking", "cycling") and "router.project-osrm.org" in osrm_url:
+        logger.warning("the public OSRM server only routes cars: this %s route is a driving one "
+                       "(set routing.osrm_url to a server that supports it)", mode)
     all_lon: list[float] = [steps[0].lon]
     all_lat: list[float] = [steps[0].lat]
     waypoint_idx = [0]
 
     for a, b in zip(steps, steps[1:]):
         seg: list[tuple[float, float]] | None = None
-        if mode == "road":
-            seg = build_road_segment(a, b, osrm_url, profile, timeout)
+        if mode != "flight":
+            seg = build_road_segment(a, b, osrm_url, mode, timeout)
         if seg is None:
             seg = build_flight_segment(a, b, points_per_100km, arc_height if mode == "flight" else 0.0)
         # seg includes both endpoints; drop the leading point (already last point added)

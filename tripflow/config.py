@@ -15,16 +15,19 @@
 from __future__ import annotations
 
 import importlib.resources
+import os
 from collections.abc import Mapping
 from pathlib import Path
 from types import SimpleNamespace
 
 from configobj import ConfigObj, ConfigObjError, flatten_errors
 from configobj.validate import Validator
+from platformdirs import user_config_dir
 
 from .model import Step, Trip
 
-CONFIGSPEC_PATH = importlib.resources.files("tripflow") / "configspec.ini"
+TRIPS_SPEC_PATH = importlib.resources.files("tripflow") / "trips.ini"
+SETTINGS_SPEC_PATH = importlib.resources.files("tripflow") / "settings.ini"
 
 # Maps an argparse dest to the (possibly nested) path to its config key. A
 # dest whose value is None (i.e. not passed on the command line) never
@@ -58,7 +61,6 @@ CLI_TO_CONFIG = {
     "lang": ("geocoding", "lang"),
     "mode": ("routing", "mode"),
     "osrm_url": ("routing", "osrm_url"),
-    "profile": ("routing", "profile"),
     "arc_height": ("routing", "arc_height"),
     "points_per_100km": ("routing", "points_per_100km"),
     "osrm_timeout": ("routing", "osrm_timeout"),
@@ -72,22 +74,115 @@ CLI_TO_CONFIG = {
 
 FLAT_SECTIONS = ("geocoding", "routing", "timing")
 
+ROAD_MODES = ("driving", "walking", "cycling")
+
+
+def travel_mode(mode: str | None, profile: str | None, inherited: str | None = None) -> str | None:
+    """One of ROAD_MODES, "flight" or None (inherit), also from the old
+    `mode = road` + `profile` spelling. `inherited` is the global mode."""
+    if mode in (*ROAD_MODES, "flight"):
+        return mode
+    if profile:
+        return profile
+    if mode == "road":
+        return inherited if inherited in ROAD_MODES else "driving"
+    return None
+
+
+def _global_mode(routing) -> str:
+    return travel_mode(routing.get("mode"), routing.get("profile")) or "driving"
+
+
+def _modernize(values: dict) -> dict:
+    """Rewrite old routing spellings in a dict of explicit config values."""
+    routing = values.get("routing", {})
+    trips = values.get("trips", {})
+    old_profile = routing.get("profile")
+    inherited = _global_mode(routing)
+    if inherited == "flight":
+        inherited = old_profile
+    sections = [(routing, None)] + [(t, inherited) for t in trips.values() if isinstance(t, dict)]
+    for section, parent in sections:
+        if "profile" not in section and section.get("mode") != "road":
+            continue
+        mode = travel_mode(section.get("mode"), section.pop("profile", None), parent)
+        if mode:
+            section["mode"] = mode
+        else:
+            section.pop("mode", None)
+    return values
+
+
+def _read_spec(path) -> ConfigObj:
+    return ConfigObj(str(path), encoding="utf-8", list_values=False, _inspec=True)
+
+
+def _full_spec() -> ConfigObj:
+    """A trip config may also override any user setting."""
+    spec = _read_spec(TRIPS_SPEC_PATH)
+    spec.merge(_read_spec(SETTINGS_SPEC_PATH))
+    return spec
+
+
+def _user_keys() -> dict[str, list[str]]:
+    spec = _read_spec(SETTINGS_SPEC_PATH)
+    return {section: spec[section].scalars for section in spec.sections}
+
+
+def user_settings_path() -> Path:
+    """The user settings file; TRIPFLOW_SETTINGS overrides its location."""
+    override = os.environ.get("TRIPFLOW_SETTINGS")
+    return Path(override) if override else Path(user_config_dir("tripflow", appauthor=False)) / "settings.cfg"
+
+
+def read_user_settings() -> dict:
+    """The keys of settings.ini that the user settings file sets, as written there."""
+    path = user_settings_path()
+    if not path.exists():
+        return {}
+    try:
+        raw = ConfigObj(str(path), encoding="utf-8")
+    except (OSError, ConfigObjError) as exc:
+        raise SystemExit(f"could not read settings file {path}: {exc}") from None
+    found = {section: {k: raw[section][k] for k in keys if k in raw.get(section, {})}
+             for section, keys in _user_keys().items()}
+    return {section: values for section, values in found.items() if values}
+
+
+def write_user_settings(values: Mapping) -> None:
+    allowed = _user_keys()
+    for section, keys in values.items():
+        unknown = set(keys) - set(allowed.get(section, ()))
+        if unknown or section not in allowed:
+            raise SystemExit(f"not a user setting: [{section}] {', '.join(sorted(unknown))}")
+    path = user_settings_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_config(values, path)
+
 
 def load_config(source: Path | Mapping | None) -> ConfigObj:
     """Load and validate a config file, or an in-memory mapping shaped like
-    one, filling every omitted key with its configspec default."""
+    one. An omitted key takes its value from the user settings file (for
+    keys of settings.ini), else its default in the specs."""
     path = None if isinstance(source, Mapping) else source
     try:
         infile = source if isinstance(source, Mapping) else (str(path) if path else None)
-        cfg = ConfigObj(infile, configspec=str(CONFIGSPEC_PATH), encoding="utf-8", file_error=True)
+        cfg = ConfigObj(infile, configspec=_full_spec(), encoding="utf-8", file_error=True)
     except (OSError, ConfigObjError) as exc:
         raise SystemExit(f"could not read config file {path}: {exc}") from None
+    for section, values in read_user_settings().items():
+        cfg.setdefault(section, {})
+        for key, value in values.items():
+            cfg[section].setdefault(key, value)
     validator = Validator()
     result = cfg.validate(validator, copy=True, preserve_errors=True)
     if result is not True:
         problems = "; ".join(f"[{'/'.join(section or ['<root>'])}] {key}: {error}"
                               for section, key, error in flatten_errors(cfg, result))
-        raise SystemExit(f"invalid configuration{f' ({path})' if path else ''}: {problems}")
+        where = f" ({path})" if path else ""
+        if user_settings_path().exists():
+            where += f" (settings file: {user_settings_path()})"
+        raise SystemExit(f"invalid configuration{where}: {problems}")
     return cfg
 
 
@@ -99,7 +194,7 @@ def read_config_values(path: Path) -> dict:
     def pick(typed, raw):
         return {k: pick(typed[k], v) if isinstance(v, dict) else typed[k] for k, v in raw.items()}
 
-    return pick(cfg, ConfigObj(str(path), encoding="utf-8"))
+    return _modernize(pick(cfg, ConfigObj(str(path), encoding="utf-8")))
 
 
 def write_config(values: Mapping, path: Path) -> None:
@@ -134,7 +229,6 @@ def describe_configspec() -> dict:
     from it: {"fields": {key: {type, args, default, help}}, "sections":
     {name: <same shape>}, "help": ...}. A section named __many__ is the
     template for user-named subsections."""
-    spec = ConfigObj(str(CONFIGSPEC_PATH), encoding="utf-8", list_values=False, _inspec=True)
     validator = Validator()
 
     def comment(lines):
@@ -156,10 +250,25 @@ def describe_configspec() -> dict:
                     for name in section.sections}
         return {"fields": fields, "sections": sections}
 
-    return describe(spec)
+    described = describe(_read_spec(TRIPS_SPEC_PATH))
+    routing = described["sections"]["routing"]["fields"]
+    trip = described["sections"]["trips"]["sections"]["__many__"]["fields"]
+    for fields in (routing, trip):
+        del fields["profile"]
+        fields["mode"]["args"].remove("road")
+    routing["mode"]["default"] = "driving"
+    # the settings of the computer, marked as such and added to their sections
+    for name, section in describe(_read_spec(SETTINGS_SPEC_PATH))["sections"].items():
+        target = described["sections"].setdefault(name, {"fields": {}, "sections": {}, "help": section["help"]})
+        for key, field in section["fields"].items():
+            target["fields"][key] = {**field, "user": True}
+    return described
 
 
 def apply_cli_overrides(cfg: ConfigObj, args) -> None:
+    profile = getattr(args, "profile", None)
+    if profile and not getattr(args, "mode", None) and cfg["routing"]["mode"] != "flight":
+        cfg["routing"]["mode"] = profile
     for dest, path in CLI_TO_CONFIG.items():
         value = getattr(args, dest, None)
         if value is None:
@@ -188,6 +297,8 @@ def build_settings(cfg: ConfigObj) -> SimpleNamespace:
     for section in FLAT_SECTIONS:
         values.update(cfg[section])
     values["output"] = cfg["general"]["output"]
+    values["mode"] = _global_mode(cfg["routing"])
+    del values["profile"]
     values["figsize"] = tuple(values["figsize"])
     if values["tiles"] == "none":
         values["tiles"] = None
@@ -235,6 +346,9 @@ def _is_stops_file(value: str) -> bool:
 def collect_trips(cfg: ConfigObj) -> dict[str, Trip]:
     trips: dict[str, Trip] = {}
     trips_section = cfg["trips"]
+    inherited = _global_mode(cfg["routing"])
+    if inherited == "flight":
+        inherited = cfg["routing"]["profile"]
     for name in trips_section.sections:
         sub = trips_section[name]
         stops_value = sub["stops"] or ""
@@ -244,8 +358,7 @@ def collect_trips(cfg: ConfigObj) -> dict[str, Trip]:
                 file=stops_value,
                 address_col=sub["address_col"],
                 label_col=sub["label_col"],
-                mode=sub["mode"],
-                profile=sub["profile"],
+                mode=travel_mode(sub["mode"], sub["profile"], inherited),
                 color=sub["color"],
             )
             continue
@@ -256,8 +369,7 @@ def collect_trips(cfg: ConfigObj) -> dict[str, Trip]:
         trips[name] = Trip(
             name=name,
             stops=stops,
-            mode=sub["mode"],
-            profile=sub["profile"],
+            mode=travel_mode(sub["mode"], sub["profile"], inherited),
             color=sub["color"],
         )
     return trips

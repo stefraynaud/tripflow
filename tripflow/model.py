@@ -54,6 +54,5 @@ class Trip:
     address_col: str = "address"
     label_col: str = "label"
     mode: str | None = None       # None => inherit the global routing mode
-    profile: str | None = None    # None => inherit the global routing profile
     color: str | None = None      # None => use the active trip's accent color
     active: bool = False

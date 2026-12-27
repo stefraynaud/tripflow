@@ -80,7 +80,7 @@ def render_trip(settings, output_template: str, trips: dict[str, Trip], active_n
 
     def route_of(trip: Trip, steps: list[Step]):
         return build_route(steps, trip.mode or settings.mode, settings.osrm_url,
-                           trip.profile or settings.profile, settings.points_per_100km,
+                           settings.points_per_100km,
                            arc_height, settings.osrm_timeout)
 
     active_route = route_of(active_trip, active_steps)

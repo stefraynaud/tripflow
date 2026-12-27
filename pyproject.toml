@@ -16,6 +16,7 @@ dependencies = [
     "requests",
     "geopy",
     "configobj>=5.0",
+    "platformdirs",
     "scipy",
 ]
 
@@ -26,4 +27,4 @@ tripflow = "tripflow.cli:main"
 include = ["tripflow*"]
 
 [tool.setuptools.package-data]
-tripflow = ["configspec.ini", "example.cfg", "static/*"]
+tripflow = ["trips.ini", "settings.ini", "example.cfg", "static/*"]

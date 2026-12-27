@@ -33,7 +33,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from .config import describe_configspec, load_config, read_config_values, write_config
+from .config import (describe_configspec, load_config, read_config_values, read_user_settings,
+                     user_settings_path, write_config, write_user_settings)
 from .pipeline import run
 
 DEFAULT_PORT = 8765
@@ -190,6 +191,8 @@ class Handler(BaseHTTPRequestHandler):
                         "open": app.initial_config}
             if url.path == "/api/config":
                 return {"values": read_config_values(app.config_path(query["name"]))}
+            if url.path == "/api/settings":
+                return {"values": read_user_settings(), "path": str(user_settings_path())}
             if url.path == "/api/job" and app.job:
                 running = app.job.poll()
                 return {"id": app.job.id, "running": running,
@@ -207,6 +210,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/config":
                 write_config(body["values"], app.config_path(body["name"]))
                 return {"configs": app.configs()}
+            if path == "/api/settings":
+                write_user_settings(body["values"])
+                return {}
             if path == "/api/run":
                 if app.job and app.job.poll():
                     raise SystemExit("a run is already in progress")
