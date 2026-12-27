@@ -84,7 +84,7 @@ tripflow --web -c FOLDER/trips.cfg    # opens that file first
 
 Opens a local page (127.0.0.1 only) to edit the `.cfg` files, check them, and
 render snapshots or animations. `--port` and `--no-browser` adjust how it
-starts. The forms are generated from
+starts; the Quit button (or Ctrl+C) stops it. The forms are generated from
 [`tripflow/configspec.ini`](tripflow/configspec.ini), so types, choices and
 defaults always match the command line. Relative paths in a config start at
 `FOLDER`, or at the folder of `--config`.

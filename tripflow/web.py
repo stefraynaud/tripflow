@@ -219,6 +219,12 @@ class Handler(BaseHTTPRequestHandler):
                 if app.job:
                     app.job.cancel()
                 return {}
+            if path == "/api/quit":
+                if app.job:
+                    app.job.cancel()
+                self._json({})  # answer before the server stops
+                threading.Thread(target=app.shutdown).start()
+                return None
             raise SystemExit("not found")
 
         self._dispatch(route)
@@ -241,7 +247,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def serve(folder: Path | None = None, config: Path | None = None, port: int = DEFAULT_PORT,
           open_browser: bool = True) -> None:
-    """Run the web interface until Ctrl+C.
+    """Run the web interface until Ctrl+C or its Quit button.
 
     `folder` holds the .cfg files and is where their relative paths start; it
     defaults to the folder of `config` (the file to open first), else to the
