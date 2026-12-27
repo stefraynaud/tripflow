@@ -28,9 +28,9 @@
   #quit { margin-left: 16px; }
   .draft { display: flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
   .stopped { display: block; text-align: center; padding: 20vh 20px; color: var(--muted); }
-  input, select, textarea, button { font: inherit; color: inherit; background: var(--field);
+  input, select, button { font: inherit; color: inherit; background: var(--field);
            border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
-  :is(input, select, textarea, button):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  :is(input, select, button):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   button { cursor: pointer; font-weight: 500; }
   button:hover:not(:disabled) { border-color: var(--accent); }
   button:disabled { opacity: .45; cursor: default; }
@@ -57,7 +57,13 @@
   .field.set label button { visibility: visible; }
   .row { display: flex; gap: 6px; }
   .row > :is(input, select) { flex: 1; width: 100%; min-width: 0; }
-  textarea { width: 100%; min-height: 130px; resize: vertical; font: 13px/1.5 ui-monospace, monospace; }
+  .stops { display: grid; grid-template-columns: auto minmax(0, 2fr) minmax(0, 1fr) auto; gap: 4px 6px;
+           align-items: center; }
+  .stops input { width: 100%; min-width: 0; }
+  .stops :is(.head, .number) { font-size: 11px; color: var(--muted); }
+  .stops .number { text-align: right; }
+  .stops .tools { display: flex; }
+  .add-stop { align-self: flex-start; margin-top: 4px; }
   .swatch { width: 11px; height: 11px; border-radius: 3px; border: 1px solid var(--line); }
   dialog { background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 12px; }
   dialog::backdrop { background: #0006; }
@@ -275,14 +281,7 @@ function field(path, key, spec, store = config) {
     box.append(el("div", { className: "row" }, ...inputs));
   } else if (key === "stops") {
     box.classList.add("wide");
-    const tidy = (text) => text.split("\n").map((l) => l.trim()).filter(Boolean);
-    const area = el("textarea", { id, spellcheck: false, value: tidy(value || "").join("\n"),
-      placeholder: "Boston, MA, USA = Boston\nProvidence, RI, USA = Providence\n\n…or the path of a CSV/TSV file" });
-    area.oninput = () => {
-      const lines = tidy(area.value);
-      set(lines.length > 1 ? `\n${lines.join("\n")}\n` : lines[0]);
-    };
-    box.append(area, el("span", { className: "help", textContent: "One stop per line: address = label (optional)." }));
+    box.append(...stopsTable(id, value ?? "", set));
   } else {
     const numeric = spec.type === "integer" || spec.type === "float";
     const input = el("input", { id, type: numeric ? "number" : "text", placeholder: shown(spec.default),
@@ -304,6 +303,83 @@ function field(path, key, spec, store = config) {
   label.append(reset);
   if (spec.help) box.title = spec.help;
   return box;
+}
+
+// Stops as a table, one row each, stored as the core reads them: a line per
+// stop, "address = label". A lone address may also be the path of a CSV/TSV file.
+function stopsTable(id, value, set) {
+  const lines = (text) => text.split("\n").map((l) => l.trim()).filter(Boolean);
+  const parse = (line) => {
+    const cut = line.indexOf("=");
+    return cut < 0 ? [line, ""] : [line.slice(0, cut).trim(), line.slice(cut + 1).trim()];
+  };
+  const rows = lines(value).map(parse);
+  if (!rows.length) rows.push(["", ""], ["", ""]);
+  const table = el("div", { className: "stops" });
+
+  const store = () => {
+    const kept = rows.filter(([address]) => address.trim())
+      .map(([address, label]) => label.trim() ? `${address.trim()} = ${label.trim()}` : address.trim());
+    set(kept.length > 1 ? `\n${kept.join("\n")}\n` : kept[0]);
+  };
+  // after rows were added, moved or removed
+  const redraw = (focus) => {
+    draw();
+    store();
+    table.dispatchEvent(new Event("change", { bubbles: true }));
+    table.querySelectorAll("input")[focus]?.focus();
+  };
+
+  const input = (i, column, name, props) => {
+    const node = el("input", { value: rows[i][column], spellcheck: false,
+                               "aria-label": `${name} of stop ${i + 1}`, ...props });
+    node.oninput = () => { rows[i][column] = node.value; store(); };
+    node.onkeydown = (e) => {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      rows.splice(i + 1, 0, ["", ""]);
+      redraw(2 * (i + 1));
+    };
+    node.onpaste = (e) => {  // a whole list pasted at once: one row per line
+      const text = e.clipboardData.getData("text");
+      if (!text.trim().includes("\n")) return;
+      e.preventDefault();
+      const pasted = lines(text).map((line) => parse(line.replace("\t", "=")));
+      rows.splice(i, rows[i][0] || rows[i][1] ? 0 : 1, ...pasted);
+      redraw(2 * i);
+    };
+    return node;
+  };
+
+  const tool = (text, title, disabled, action) => {
+    const button = el("button", { type: "button", className: "link", textContent: text, title, disabled });
+    button.onclick = action;
+    return button;
+  };
+
+  function draw() {
+    const head = (text) => el("span", { className: "head" }, text);
+    const move = (i, to) => () => {
+      [rows[i], rows[to]] = [rows[to], rows[i]];
+      redraw(2 * to);
+    };
+    table.replaceChildren(head(""), head("Address"), head("Label (optional)"), head(""),
+      ...rows.flatMap((_, i) => [
+        el("span", { className: "number" }, String(i + 1)),
+        input(i, 0, "Address", i ? { placeholder: "Address" }
+          : { id, placeholder: "Address, or a CSV/TSV file" }),
+        input(i, 1, "Label", { placeholder: "Label" }),
+        el("span", { className: "tools" },
+          tool("↑", "Move up", i === 0, move(i, i - 1)),
+          tool("↓", "Move down", i === rows.length - 1, move(i, i + 1)),
+          tool("×", "Remove this stop", false, () => { rows.splice(i, 1); if (!rows.length) rows.push(["", ""]); redraw(); })),
+      ]));
+  }
+  draw();
+
+  const add = el("button", { type: "button", className: "add-stop", textContent: "+ Add stop" });
+  add.onclick = () => { rows.push(["", ""]); redraw(2 * (rows.length - 1)); };
+  return [table, add];
 }
 
 const grid = (path, fields, store) =>
