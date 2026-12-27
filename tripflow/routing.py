@@ -163,3 +163,21 @@ def build_timeline(route: Route, steps: list[Step], fps: int, duration_s: float,
             frac = min(1.0, local_t / dur)
             schedule[fi] = km_cursor + (target_km - km_cursor) * frac
     return schedule
+
+
+def add_overviews(schedule: np.ndarray, total_km: float, still: int, zoom_in: int,
+                  zoom_out: int) -> tuple[np.ndarray, np.ndarray]:
+    """Extend a schedule with `still` frames on the overview at both ends, and
+    the frames of the zooms from and back to it.
+
+    Returns the schedule and, per frame, how close the view is to the trip:
+    0 on the overview, 1 on the trip, eased in between."""
+    def ramp(n):
+        t = np.arange(n) / max(n, 1)
+        return t * t * (3 - 2 * t)
+
+    closeness = np.concatenate([np.zeros(still), ramp(zoom_in), np.ones(len(schedule)),
+                                ramp(zoom_out)[::-1], np.zeros(still)])
+    schedule = np.concatenate([np.zeros(still + zoom_in), schedule, np.full(zoom_out + still, total_km)])
+    return schedule, closeness
+

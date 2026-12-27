@@ -43,6 +43,8 @@ CLI_TO_CONFIG = {
     "bitrate": ("appearance", "bitrate"),
     "follow": ("appearance", "camera", "follow"),
     "follow_window_km": ("appearance", "camera", "follow_window_km"),
+    "zoom_to_trip": ("appearance", "camera", "zoom_to_trip"),
+    "zoom_duration": ("appearance", "camera", "zoom_duration"),
     "line_width": ("appearance", "trail", "line_width"),
     "point_size": ("appearance", "trail", "point_size"),
     "show_full_route": ("appearance", "trail", "show_full_route"),
@@ -68,6 +70,7 @@ CLI_TO_CONFIG = {
     "fps": ("timing", "fps"),
     "hold": ("timing", "hold"),
     "hold_labeled_only": ("timing", "hold_labeled_only"),
+    "overview": ("timing", "overview"),
     "trip": ("trips", "active"),
     "output": ("general", "output"),
 }

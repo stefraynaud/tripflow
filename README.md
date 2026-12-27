@@ -22,6 +22,14 @@ background for context.
   Mercator for regional trips and switches to an orthographic globe for long
   ones, turning to follow the traveller in animations (a still image of more
   than a hemisphere is azimuthal).
+- **Zoom to the trip** (on by default, `--no-zoom-to-trip` to turn it off):
+  `appearance.camera.zoom_to_trip` opens on all the trips, then zooms in on the
+  one being traced, then back out.
+- **Draft**: `--draft`, or the Draft box of the web interface, renders quickly
+  at low resolution and frame rate to `<output>_draft`, leaving your settings
+  and the real output alone.
+- **Overview at both ends**: animations stay 2 s on the overview before leaving
+  and after arriving (`--overview`, `timing.overview`; 0 for none).
 - **Multiple trips per config**: any trip not currently animating is drawn
   as a static, faded line in the background for geographic context. If no
   trip is picked (no `--trip`, nothing set as `active`), tripflow renders

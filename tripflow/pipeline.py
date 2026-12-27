@@ -28,21 +28,26 @@ from .config import build_settings, collect_trips
 from .geocode import default_cache_path, geocode_steps, inline_cache_path, load_steps
 from .globe import make_globe_animation
 from .model import Step, Trip
-from .render import choose_projection, make_animation, make_snapshot
-from .routing import build_route, build_timeline
+from .render import AUTO_AZIMUTHAL_DEG, choose_projection, make_animation, make_snapshot, spherical_center
+from .routing import add_overviews, build_route, build_timeline
 
 logger = logging.getLogger(__name__)
+
+# ceilings of a draft render
+DRAFT_DPI = 60
+DRAFT_FPS = 10
 
 
 def render_trip(settings, output_template: str, trips: dict[str, Trip], active_name: str, *,
                 config_path: Path | None = None, geocode_cache: Path | None = None,
                 snapshot: bool = False, dry_run: bool = False, keep_output_suffix: bool = False,
-                progress: Callable[[int, int], None] | None = None) -> Path | None:
+                progress: Callable[[int, int], None] | None = None, draft: bool = False) -> Path | None:
     """Geocode, route and render one trip, the other trips being drawn as
     context. Returns the written file, or None on a dry run.
 
     A snapshot turns a video/gif output path into a .png one, unless
-    keep_output_suffix says the caller chose that path on purpose."""
+    keep_output_suffix says the caller chose that path on purpose. A draft is
+    rendered faster, small and jerky, next to the real output (name_draft)."""
     for name, t in trips.items():
         t.active = (name == active_name)
     active_trip = trips[active_name]
@@ -55,6 +60,11 @@ def render_trip(settings, output_template: str, trips: dict[str, Trip], active_n
         raise SystemExit(f"invalid --output/output template {output_template!r}: {exc}") from None
     settings = copy.copy(settings)
     settings.output = output
+    if draft:
+        settings.dpi = min(settings.dpi, DRAFT_DPI)
+        settings.fps = min(settings.fps, DRAFT_FPS)
+        path = Path(output)
+        settings.output = str(path.with_name(f"{path.stem}_draft{path.suffix}"))
     if active_trip.color:
         settings.theme_colors = {**settings.theme_colors, "trail": active_trip.color, "point": active_trip.color}
 
@@ -73,8 +83,14 @@ def render_trip(settings, output_template: str, trips: dict[str, Trip], active_n
 
     # decided from the stops, before routing: off Mercator, flights aren't bowed
     stops = [s for steps in (active_steps, *context_steps) for s in steps]
-    settings.projection = choose_projection(settings.projection, [s.lon for s in stops], [s.lat for s in stops],
-                                            animated=not snapshot)
+    lon, lat = [s.lon for s in stops], [s.lat for s in stops]
+    zooming = settings.zoom_to_trip and not snapshot and bool(context_steps)
+    requested = settings.projection
+    settings.projection = choose_projection(requested, lon, lat, animated=not snapshot)
+    # zooming in on a short trip ends close up: stay flat if the overview allows it
+    if zooming and requested == "auto" and spherical_center(lon, lat)[2] <= AUTO_AZIMUTHAL_DEG:
+        settings.projection = choose_projection(requested, [s.lon for s in active_steps],
+                                                [s.lat for s in active_steps], animated=True)
     logger.info("map projection: %s", settings.projection)
     arc_height = settings.arc_height if settings.projection == "mercator" else 0.0
 
@@ -88,6 +104,15 @@ def render_trip(settings, output_template: str, trips: dict[str, Trip], active_n
     if not snapshot:
         schedule = build_timeline(active_route, active_steps, settings.fps, settings.duration,
                                    settings.hold, settings.hold_labeled_only)
+
+    views = None  # how close to the trip each frame looks, when the view zooms
+    if not snapshot:
+        still = round(settings.overview * settings.fps)
+        moving = zooming or (settings.follow and still > 0)
+        zoom = round(settings.zoom_duration * settings.fps) if moving else 0
+        schedule, closeness = add_overviews(schedule, active_route.total_km, still, zoom,
+                                            zoom if still else 0)
+        views = closeness if moving else None
 
     context = []
     if settings.show_context:
@@ -116,17 +141,20 @@ def render_trip(settings, output_template: str, trips: dict[str, Trip], active_n
         make_snapshot(active_route, active_steps, settings, context=context)
     else:
         animate = make_globe_animation if settings.projection == "orthographic" else make_animation
-        animate(active_route, active_steps, schedule, settings, context=context, progress=progress)
+        animate(active_route, active_steps, schedule, settings, context=context, progress=progress,
+                views=views)
     return Path(settings.output)
 
 
 def run(cfg: ConfigObj, *, input_file: str | None = None, address_col: str = "address",
-        label_col: str = "label", **options) -> Iterator[Path | None]:
+        label_col: str = "label", started: Callable[[str, int, int], None] | None = None,
+        **options) -> Iterator[Path | None]:
     """Render what a validated config asks for: trips.active, else every
     configured trip, or the CSV/TSV `input_file` with those trips as context.
 
-    Lazily yields render_trip's result for each rendered trip; `options` are
-    render_trip's keyword arguments."""
+    Lazily yields render_trip's result for each rendered trip, after calling
+    started(name, position, number_of_trips); `options` are render_trip's
+    keyword arguments."""
     settings = build_settings(cfg)
     output_template = settings.output
 
@@ -159,5 +187,7 @@ def run(cfg: ConfigObj, *, input_file: str | None = None, address_col: str = "ad
             logger.warning("no --trip given, rendering all %d configured trips: %s",
                             len(trips), ", ".join(trips))
 
-    for name in run_names:
+    for position, name in enumerate(run_names, 1):
+        if started:
+            started(name, position, len(run_names))
         yield render_trip(settings, output_template, trips, name, **options)

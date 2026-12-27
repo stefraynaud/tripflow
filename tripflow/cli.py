@@ -104,6 +104,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--snapshot", action="store_true",
                     help="save a single static image of the whole route instead of an animation "
                          "(output defaults to .png instead of .mp4 unless -o says otherwise)")
+    p.add_argument("--draft", action="store_true",
+                    help="quick, low quality render to check the result, written to <output>_draft")
     p.add_argument("-v", "--verbose", action="count", default=0,
                     help="increase log detail (-v: info, -vv: debug); repeatable")
     p.add_argument("-q", "--quiet", action="count", default=0,
@@ -145,6 +147,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     g.add_argument("--duration", dest="duration", type=float, default=None,
                     help="travel time in seconds (excludes holds)")
     g.add_argument("--fps", dest="fps", type=int, default=None, help="frames per second")
+    g.add_argument("--overview", dest="overview", type=float, default=None,
+                    help="seconds spent on the overview at both ends of an animation (0: none)")
     g.add_argument("--hold", dest="hold", type=float, default=None,
                     help="seconds to pause at each intermediate stop (0 to disable)")
     add_bool_override(g, "hold-labeled-only", "hold_labeled_only",
@@ -175,6 +179,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     add_bool_override(g, "follow", "follow", "camera follows the moving point instead of a fixed view")
     g.add_argument("--follow-window-km", dest="follow_window_km", type=float, default=None,
                     help="visible window width when --follow is set")
+    add_bool_override(g, "zoom-to-trip", "zoom_to_trip",
+                       "start on all the trips, then zoom in on the animated one")
+    g.add_argument("--zoom-duration", dest="zoom_duration", type=float, default=None,
+                    help="seconds the --zoom-to-trip zoom takes")
     g.add_argument("--figsize", dest="figsize", type=float, nargs=2, default=None, metavar=("W", "H"))
     g.add_argument("--dpi", dest="dpi", type=int, default=None)
     g.add_argument("--line-width", dest="line_width", type=float, default=None)
@@ -249,7 +257,7 @@ def main(argv: list[str] | None = None) -> None:
     outputs = run(cfg, input_file=args.input, address_col=args.address_col or "address",
                   label_col=args.label_col or "label", config_path=args.config,
                   geocode_cache=args.geocode_cache, snapshot=args.snapshot, dry_run=args.dry_run,
-                  keep_output_suffix=args.output is not None)
+                  keep_output_suffix=args.output is not None, draft=args.draft)
     for output in outputs:
         if output is not None:
             print(f"wrote {output}")

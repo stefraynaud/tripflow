@@ -152,6 +152,21 @@ def follow_extent(ax, cur_lon: float, cur_lat: float, window_km: float,
     return (cx - half_x, cx + half_x, cy - half_y, cy + half_y)
 
 
+def zoom_path(start, end, t: float) -> tuple[float, float, float, float]:
+    """The view (x0, x1, y0, y1) a fraction t of the way from `start` to `end`,
+    zooming at a steady pace and keeping the destination in sight."""
+    start, end = np.asarray(start, float), np.asarray(end, float)
+    w0, w1 = start[1] - start[0], end[1] - end[0]
+    width = w0 * (w1 / w0) ** t
+    # the center closes in as fast as the frame shrinks
+    left = (width - w1) / (w0 - w1) if abs(w0 - w1) > 1e-9 * w0 else 1 - t
+    c0 = np.array([start[0] + start[1], start[2] + start[3]]) / 2
+    c1 = np.array([end[0] + end[1], end[2] + end[3]]) / 2
+    cx, cy = c1 + (c0 - c1) * left
+    height = width * (start[3] - start[2]) / w0
+    return (cx - width / 2, cx + width / 2, cy - height / 2, cy + height / 2)
+
+
 def add_title(fig, settings) -> None:
     theme = settings.theme_colors
     if settings.title:
@@ -195,6 +210,26 @@ def save_animation(anim, fig, settings, n_frames: int, progress=None) -> None:
     plt.close(fig)
 
 
+def _tiler(source: str):
+    from cartopy.io.img_tiles import GoogleTiles, OSM
+    return OSM() if source == "osm" else GoogleTiles(style="satellite")
+
+
+def _detail_layer(ax, route: Route, view, settings, aspect: float):
+    """Sharper tiles over the zoom target, to be faded in: the basemap's zoom
+    level was picked for the overview."""
+    from shapely.geometry import box
+
+    tiler = _tiler(settings.tiles)
+    zoom = settings.zoom
+    if zoom is None:
+        zoom = auto_zoom(compute_extent([route], settings.padding), settings.figsize[0] * settings.dpi / 3)
+    x0, x1, y0, y1 = view
+    logger.info("zoomed basemap zoom level: %d", zoom)
+    image, extent, origin = tiler.image_for_domain(box(x0, y0, x1, y1), zoom)
+    return ax.imshow(image, extent=extent, origin=origin, transform=ax.projection, alpha=0.0, zorder=0.5)
+
+
 def _setup_map(route: Route, context: list[tuple[Route, str]], settings):
     """Build the figure/axes, basemap, other-trip context lines and full-route
     preview shared by both the animated render and the static snapshot."""
@@ -207,10 +242,7 @@ def _setup_map(route: Route, context: list[tuple[Route, str]], settings):
     extent = compute_extent(routes, settings.padding)
     fig_aspect = settings.figsize[0] / settings.figsize[1]
 
-    tiler = None
-    if settings.tiles:
-        from cartopy.io.img_tiles import GoogleTiles, OSM
-        tiler = OSM() if settings.tiles == "osm" else GoogleTiles(style="satellite")
+    tiler = _tiler(settings.tiles) if settings.tiles else None
 
     # use the tiles' own (web-Mercator-like) projection for the axes so tiles are
     # drawn native, with no resampling blur; fall back to a plain Mercator otherwise.
@@ -361,12 +393,14 @@ def make_snapshot(route: Route, steps: list[Step], settings, context: list[tuple
 
 
 def make_animation(route: Route, steps: list[Step], schedule: np.ndarray, settings,
-                    context: list[tuple[Route, str]] = (), progress=None) -> None:
+                    context: list[tuple[Route, str]] = (), progress=None, views: np.ndarray | None = None) -> None:
     """Render the animation.
 
     `context` is a list of (route, color) pairs for other trips that should
     appear as static, faded lines behind the animated one. `progress`, if
-    given, is called as progress(frame_index, n_frames) while encoding.
+    given, is called as progress(frame_index, n_frames) while encoding. `views`
+    zooms, per frame, between the view of all routes (0) and that of `route` or
+    of the camera following it (1).
     """
     import matplotlib
     matplotlib.use("Agg")
@@ -405,6 +439,20 @@ def make_animation(route: Route, steps: list[Step], schedule: np.ndarray, settin
 
     n_frames = len(schedule)
 
+    detail = None
+    if views is not None:
+        overview = (*ax.get_xlim(), *ax.get_ylim())
+        if settings.follow:
+            target = None  # moves with the traveller
+        elif settings.projection == "mercator":
+            target = fill_extent(ax, *compute_extent([route], settings.padding), fig_aspect)
+        else:
+            target = projected_extent(ax, [route], settings.padding, fig_aspect)
+        if target is not None and settings.tiles and settings.projection == "mercator":
+            detail = _detail_layer(ax, route, target, settings, fig_aspect)
+        ax.set_xlim(overview[:2])
+        ax.set_ylim(overview[2:])
+
     def update(frame_idx: int):
         km = schedule[frame_idx]
         cur_lon = float(np.interp(km, route.cumdist_km, route.lon))
@@ -420,8 +468,16 @@ def make_animation(route: Route, steps: list[Step], schedule: np.ndarray, settin
             if route.cumdist_km[wp] <= km + 1e-6:
                 reveal_label(i)
 
-        if settings.follow:
-            x0, x1, y0, y1 = follow_extent(ax, cur_lon, cur_lat, settings.follow_window_km, fig_aspect)
+        if settings.follow or views is not None:
+            if settings.follow:
+                view = follow_extent(ax, cur_lon, cur_lat, settings.follow_window_km, fig_aspect)
+            else:
+                view = target
+            if views is not None:
+                view = zoom_path(overview, view, views[frame_idx])
+                if detail is not None:
+                    detail.set_alpha(views[frame_idx])
+            x0, x1, y0, y1 = view
             if np.isfinite([x0, x1, y0, y1]).all():  # not behind an orthographic globe
                 ax.set_xlim(x0, x1)
                 ax.set_ylim(y0, y1)

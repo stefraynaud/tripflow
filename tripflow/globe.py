@@ -26,13 +26,14 @@ import numpy as np
 
 from .model import Route, Step
 from .render import (add_progress_text, add_title, draw_trail_shadow, format_progress,
-                     label_text_for, save_animation)
+                     label_text_for, save_animation, spherical_center)
 
 logger = logging.getLogger(__name__)
 
 EARTH_RADIUS_KM = 6371.0
 MAX_CAMERA_LAT = 60.0   # nearer to a pole, a north-up view would spin
 MAX_TILE_ZOOM = 5
+MIN_HALF_VIEW = 0.15    # earth radii: closer, the world texture gets blurry
 
 
 def view_basis(lon: float, lat: float) -> np.ndarray:
@@ -50,6 +51,21 @@ def orthographic(basis: np.ndarray, lon, lat) -> tuple[np.ndarray, np.ndarray]:
     xyz = np.array([np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)])
     x, y, z = np.tensordot(basis, xyz, axes=1)
     return np.where(z >= 0, x, np.nan), np.where(z >= 0, y, np.nan)
+
+
+def fitting_half_height(looks, lon, lat, aspect: float, padding: float) -> float:
+    """The smallest half height, in earth radii, of a view showing all the points
+    from each of the (lon, lat) camera positions, with `padding` around them
+    (a share of their size, on each side, as on flat maps)."""
+    needed = 0.0
+    for look_lon, look_lat in looks:
+        x, y = orthographic(view_basis(look_lon, float(np.clip(look_lat, -MAX_CAMERA_LAT, MAX_CAMERA_LAT))),
+                            lon, lat)
+        if np.isnan(x).any():  # some are behind the globe: show all of it
+            needed = np.inf
+        else:
+            needed = max(needed, np.abs(x).max() / aspect, np.abs(y).max())
+    return float(np.clip((1 + 2 * padding) * needed, MIN_HALF_VIEW, 1.05 / min(aspect, 1.0)))
 
 
 def tile_texture(source: str, zoom: int) -> np.ndarray:
@@ -92,19 +108,14 @@ def vector_texture(theme: dict) -> np.ndarray:
 
 
 class Globe:
-    """Draws the earth for one screen: `half_x` x `half_y` earth radii around
-    the center of the view, on a width x height pixel grid."""
+    """Draws the earth for one screen of width x height pixels, showing `half_x`
+    x `half_y` earth radii around the center of the view (see `frame`)."""
 
     def __init__(self, width: int, height: int, half_x: float, half_y: float, settings):
         from matplotlib.colors import to_rgb
 
-        x = np.linspace(-half_x, half_x, width, dtype=np.float32)
-        y = np.linspace(half_y, -half_y, height, dtype=np.float32)
-        x, y = np.meshgrid(x, y)
-        rho2 = x * x + y * y
-        self.inside = rho2 <= 1.0
-        self.points = np.stack([x[self.inside], y[self.inside], np.sqrt(1.0 - rho2[self.inside])])
         self.shape = (height, width, 3)
+        self.frame(half_x, half_y)
         theme = settings.theme_colors
         self.space = np.array(to_rgb(theme["label_bg"])) * 255
 
@@ -118,6 +129,15 @@ class Globe:
             self.north_cap, self.south_cap = (self.texture[i].mean(axis=0) for i in (0, -1))
         else:
             self.texture = vector_texture(theme)
+
+    def frame(self, half_x: float, half_y: float) -> None:
+        height, width = self.shape[:2]
+        x = np.linspace(-half_x, half_x, width, dtype=np.float32)
+        y = np.linspace(half_y, -half_y, height, dtype=np.float32)
+        x, y = np.meshgrid(x, y)
+        rho2 = x * x + y * y
+        self.inside = rho2 <= 1.0
+        self.points = np.stack([x[self.inside], y[self.inside], np.sqrt(1.0 - rho2[self.inside])])
 
     def image(self, basis: np.ndarray) -> np.ndarray:
         wx, wy, wz = basis.T.astype(np.float32) @ self.points
@@ -140,9 +160,11 @@ class Globe:
 
 
 def make_globe_animation(route: Route, steps: list[Step], schedule: np.ndarray, settings,
-                         context: list[tuple[Route, str]] = (), progress=None) -> None:
+                         context: list[tuple[Route, str]] = (), progress=None, views: np.ndarray | None = None) -> None:
     """Like render.make_animation, on a turning globe. With `follow`, the view
-    is follow_window_km wide instead of showing the whole globe."""
+    is follow_window_km wide instead of showing the whole globe. `views` zooms,
+    per frame, between a view just wide enough for all routes (0) and that of
+    `route` (1)."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -155,8 +177,20 @@ def make_globe_animation(route: Route, steps: list[Step], schedule: np.ndarray, 
         half_x = settings.follow_window_km / 2 / EARTH_RADIUS_KM
         half_y = half_x / aspect
     else:
-        half_y = 1.05 / min(aspect, 1.0)
+        if views is not None:
+            # the camera follows the traveller: the trip must fit from anywhere along it
+            along = np.linspace(0, len(route.lon) - 1, 40).astype(int)
+            half_y = fitting_half_height(zip(route.lon[along], route.lat[along]), route.lon, route.lat, aspect,
+                                         settings.padding)
+        else:
+            half_y = 1.05 / min(aspect, 1.0)  # the whole globe
         half_x = half_y * aspect
+    if views is not None:
+        every = [route, *(r for r, _ in context)]
+        all_lon, all_lat = (np.concatenate([getattr(r, name) for r in every]) for name in ("lon", "lat"))
+        overview_lon, overview_lat, _ = spherical_center(all_lon, all_lat)
+        start_half = max(half_y, fitting_half_height([(overview_lon, overview_lat)], all_lon, all_lat, aspect,
+                                                     settings.padding))
     globe = Globe(width, height, half_x, half_y, settings)
 
     fig = plt.figure(figsize=settings.figsize, dpi=settings.dpi)
@@ -218,7 +252,17 @@ def make_globe_animation(route: Route, steps: list[Step], schedule: np.ndarray, 
         vx, vy, vz = (np.interp(km, route.cumdist_km, c) for c in path)
         cur_lon = float(np.degrees(np.arctan2(vy, vx)))
         cur_lat = float(np.degrees(np.arctan2(vz, np.hypot(vx, vy))))
-        basis = view_basis(cur_lon, float(np.clip(cur_lat, -MAX_CAMERA_LAT, MAX_CAMERA_LAT)))
+        look_lon, look_lat = cur_lon, cur_lat
+        if views is not None:
+            t = views[frame_idx]
+            half = start_half * (half_y / start_half) ** t
+            globe.frame(half * aspect, half)
+            background.set_extent((-half * aspect, half * aspect, -half, half))
+            ax.set_xlim(-half * aspect, half * aspect)
+            ax.set_ylim(-half, half)
+            look_lon = overview_lon + t * ((cur_lon - overview_lon + 180) % 360 - 180)
+            look_lat = overview_lat + t * (cur_lat - overview_lat)
+        basis = view_basis(look_lon, float(np.clip(look_lat, -MAX_CAMERA_LAT, MAX_CAMERA_LAT)))
 
         background.set_data(globe.image(basis))
         for artist, lon, lat in fixed:

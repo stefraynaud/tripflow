@@ -49,7 +49,7 @@ class _QueueLogHandler(logging.Handler):
         self.events.put({"type": "log", "level": record.levelname, "text": record.getMessage()})
 
 
-def _worker(events, values: dict, config_path: Path, mode: str) -> None:
+def _worker(events, values: dict, config_path: Path, mode: str, draft: bool) -> None:
     """Body of the render process: a separate process so that a run can be
     cancelled, and so that matplotlib never runs in a server thread."""
     logging.basicConfig(level=logging.INFO, handlers=[_QueueLogHandler(events)], force=True)
@@ -58,9 +58,13 @@ def _worker(events, values: dict, config_path: Path, mode: str) -> None:
         if frame % max(1, total // 100) == 0 or frame == total - 1:
             events.put({"type": "progress", "done": frame + 1, "total": total})
 
+    def started(name: str, position: int, count: int) -> None:
+        events.put({"type": "trip", "name": name, "position": position, "count": count})
+
     try:
         for output in run(load_config(values), config_path=config_path, snapshot=mode == "snapshot",
-                          dry_run=mode == "check", progress=progress):
+                          dry_run=mode == "check", progress=progress, started=started,
+                          draft=draft):
             if output is not None:
                 events.put({"type": "output", "path": str(output.resolve()), "name": str(output)})
         events.put({"type": "end", "ok": True})
@@ -72,12 +76,12 @@ def _worker(events, values: dict, config_path: Path, mode: str) -> None:
 class Job:
     """One render process and the events it has sent so far."""
 
-    def __init__(self, job_id: int, values: dict, config_path: Path, mode: str):
+    def __init__(self, job_id: int, values: dict, config_path: Path, mode: str, draft: bool):
         context = multiprocessing.get_context("spawn")
         self.id = job_id
         self.events: list[dict] = []
         self._queue = context.Queue()
-        self.process = context.Process(target=_worker, args=(self._queue, values, config_path, mode),
+        self.process = context.Process(target=_worker, args=(self._queue, values, config_path, mode, draft),
                                        daemon=True)
         self.process.start()
 
@@ -219,7 +223,8 @@ class Handler(BaseHTTPRequestHandler):
                 config_path = app.config_path(body["name"])
                 load_config(body["values"])  # fail now on an invalid config
                 app.job_count += 1
-                app.job = Job(app.job_count, body["values"], config_path, body["mode"])
+                app.job = Job(app.job_count, body["values"], config_path, body["mode"],
+                              bool(body.get("draft")))
                 return {"id": app.job.id}
             if path == "/api/cancel":
                 if app.job:

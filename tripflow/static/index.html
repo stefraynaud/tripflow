@@ -26,6 +26,7 @@
   h1 span { color: var(--accent); }
   .spacer { flex: 1; }
   #quit { margin-left: 16px; }
+  .draft { display: flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
   .stopped { display: block; text-align: center; padding: 20vh 20px; color: var(--muted); }
   input, select, textarea, button { font: inherit; color: inherit; background: var(--field);
            border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
@@ -87,7 +88,13 @@
   #outputs :is(img, video) { display: block; width: 100%; border-radius: 8px; margin-bottom: 4px; }
   #outputs figure { margin: 0 0 14px; }
   #outputs figcaption { font-size: 12px; color: var(--muted); }
-  progress { width: 100%; height: 8px; accent-color: var(--accent); }
+  #busy { flex-basis: 100%; display: flex; align-items: center; gap: 10px; font-size: 13px; }
+  #busy[hidden] { display: none; }
+  #activity { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  progress { flex: 1; height: 8px; accent-color: var(--accent); }
+  .spinner { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line);
+           border-top-color: var(--accent); animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
   #log { margin: 0; max-height: 260px; overflow: auto; font: 12px/1.5 ui-monospace, monospace;
          white-space: pre-wrap; }
   #log .ERROR { color: var(--error); }
@@ -105,11 +112,18 @@
   <button id="gear" title="Settings of this computer, for every config" aria-label="Settings">⚙</button>
   <span id="status" role="status"></span>
   <span class="spacer"></span>
+  <label class="draft" title="Quick, small and jerky, to check the result; the real output is left alone">
+    <input type="checkbox" id="draft"> Draft</label>
   <button data-run="check" title="Geocode and build routes without rendering">Check</button>
   <button data-run="snapshot" title="Single image of the whole route">Snapshot</button>
   <button data-run="animation" class="primary">Render animation</button>
   <button id="cancel" disabled>Cancel</button>
   <button id="quit" title="Stop the tripflow server and close this page">Quit</button>
+  <div id="busy" hidden>
+    <span class="spinner" aria-hidden="true"></span>
+    <span id="activity" role="status"></span>
+    <progress id="progress" max="1" aria-label="Render progress"></progress>
+  </div>
 </header>
 <main>
   <section>
@@ -119,7 +133,6 @@
   <section class="preview">
     <div class="card">
       <h2>Result</h2>
-      <progress id="progress" max="1" value="0" hidden></progress>
       <div id="outputs"><div class="help">Nothing rendered yet.</div></div>
     </div>
     <div class="card">
@@ -495,19 +508,48 @@ function askName() {
   $("name").select();
 }
 
+// The bar under the header: what is running, how far, since when. Without a
+// value the bar just moves: routing and map tiles can't be measured.
+const activity = { since: 0, trip: "", frame: "", position: 1, count: 1, timer: 0 };
+
+function paintActivity() {
+  const seconds = Math.floor((Date.now() - activity.since) / 1000);
+  const clock = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  $("activity").textContent = [activity.trip, activity.frame || "preparing…", clock].filter(Boolean).join(" · ");
+}
+
+// overall progress: the trips done, plus the share of the current one
+function advance(share) {
+  const done = (activity.position - 1 + share) / activity.count;
+  if (done > 0) $("progress").value = done;
+  else $("progress").removeAttribute("value");
+}
+
 function setRunning(running) {
   for (const button of document.querySelectorAll("[data-run]")) button.disabled = running;
   $("cancel").disabled = !running;
-  if (!running) $("progress").hidden = true;
+  $("busy").hidden = !running;
+  clearInterval(activity.timer);
+  if (!running) return;
+  Object.assign(activity, { since: Date.now(), trip: "", frame: "", position: 1, count: 1,
+                            timer: setInterval(paintActivity, 1000) });
+  advance(0);
+  paintActivity();
 }
 
 function show(event) {
   if (event.type === "log") {
     $("log").append(el("div", { className: event.level, textContent: event.text }));
     $("log").scrollTop = $("log").scrollHeight;
+  } else if (event.type === "trip") {
+    Object.assign(activity, { position: event.position, count: event.count, frame: "",
+      trip: event.count > 1 ? `${event.name} (${event.position}/${event.count})` : event.name });
+    advance(0);
+    paintActivity();
   } else if (event.type === "progress") {
-    Object.assign($("progress"), { hidden: false, max: event.total, value: event.done });
-    status(`rendering frame ${event.done} / ${event.total}`);
+    activity.frame = `frame ${event.done} / ${event.total}`;
+    advance(event.done / event.total);
+    paintActivity();
   } else if (event.type === "output") {
     const src = `/output?path=${encodeURIComponent(event.path)}&t=${Date.now()}`;
     const media = /\.(mp4|mov|webm)$/i.test(event.path)
@@ -522,7 +564,6 @@ function show(event) {
 }
 
 async function follow() {
-  setRunning(true);
   let since = 0;
   let job;
   do {
@@ -535,10 +576,11 @@ async function follow() {
 }
 
 async function start(mode) {
-  await api("/api/run", { name: state.loaded || NEW_NAME, values: pruned(), mode });
+  setRunning(true);  // at once, so that the click visibly does something
+  status("");
+  await api("/api/run", { name: state.loaded || NEW_NAME, values: pruned(), mode, draft: $("draft").checked });
   $("log").replaceChildren();
   if (mode !== "check") $("outputs").replaceChildren();
-  status("running…");
   await follow();
 }
 
@@ -565,6 +607,7 @@ $("quit").onclick = guard(async () => {
   state.quit = true;
   state.dirty = false;
   await api("/api/quit", {});
+  clearInterval(activity.timer);  // its elements are about to go
   window.close();  // browsers only allow this for some windows: otherwise say so
   document.body.className = "stopped";
   document.body.textContent = "tripflow has stopped. You can close this tab.";
@@ -594,7 +637,10 @@ guard(async () => {
   if (init.open && !init.configs.includes(init.open)) state.configs.push(init.open);  // deeper than listed
   const first = init.open || (init.configs.includes("tripflow.cfg") ? "tripflow.cfg" : init.configs[0]);
   try { await open(first || ""); } catch (error) { await open(""); throw error; }
-  if (init.job) await follow();
+  if (init.job) {  // reloaded during or after a run
+    setRunning(true);
+    await follow();
+  }
 })();
 </script>
 </body>
