@@ -192,3 +192,9 @@ cython_debug/
 /*.mov
 /*.gif
 /*.png
+
+# Personal working directory (trip configs, caches, rendered output)
+/my/
+
+# macOS Finder metadata
+.DS_Store

@@ -111,7 +111,9 @@ def build_route(steps: list[Step], mode: str, osrm_url: str, profile: str,
 def build_timeline(route: Route, steps: list[Step], fps: int, duration_s: float,
                     hold_s: float, hold_labeled_only: bool) -> np.ndarray:
     """Turns "distance travelled" + "dwell at labeled stops" into a
-    per-frame cumulative-distance schedule."""
+    per-frame cumulative-distance schedule. Holds at every qualifying stop
+    except the very first (nothing to pause for before departure) -- the
+    last stop (arrival) does hold, so even a straight 2-stop trip pauses."""
     events: list[tuple[str, float, float]] = []  # (kind, target_km, duration_s)
     prev_km = 0.0
     for i, wp in enumerate(route.waypoint_idx):
@@ -121,7 +123,7 @@ def build_timeline(route: Route, steps: list[Step], fps: int, duration_s: float,
             events.append(("move", km, frac * duration_s))
         prev_km = km
         do_hold = hold_s > 0 and (not hold_labeled_only or steps[i].label)
-        if do_hold and 0 < i < len(route.waypoint_idx) - 1:
+        if do_hold and i > 0:
             events.append(("hold", km, hold_s))
 
     total_s = sum(e[2] for e in events)
