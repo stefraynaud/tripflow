@@ -1,0 +1,163 @@
+# Copyright 2026 Stephane Raynaud
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Run the trips described by a loaded config -- the entry point shared by
+every front end (command line, web UI)."""
+
+from __future__ import annotations
+
+import copy
+import logging
+from collections.abc import Callable, Iterator
+from pathlib import Path
+
+from configobj import ConfigObj
+
+from .config import build_settings, collect_trips
+from .geocode import default_cache_path, geocode_steps, inline_cache_path, load_steps
+from .globe import make_globe_animation
+from .model import Step, Trip
+from .render import choose_projection, make_animation, make_snapshot
+from .routing import build_route, build_timeline
+
+logger = logging.getLogger(__name__)
+
+
+def render_trip(settings, output_template: str, trips: dict[str, Trip], active_name: str, *,
+                config_path: Path | None = None, geocode_cache: Path | None = None,
+                snapshot: bool = False, dry_run: bool = False, keep_output_suffix: bool = False,
+                progress: Callable[[int, int], None] | None = None) -> Path | None:
+    """Geocode, route and render one trip, the other trips being drawn as
+    context. Returns the written file, or None on a dry run.
+
+    A snapshot turns a video/gif output path into a .png one, unless
+    keep_output_suffix says the caller chose that path on purpose."""
+    for name, t in trips.items():
+        t.active = (name == active_name)
+    active_trip = trips[active_name]
+    context_trips = [t for t in trips.values() if not t.active]
+
+    trip_index = list(trips).index(active_name) + 1
+    try:
+        output = output_template.format(trip=active_trip.name, trip_index=trip_index)
+    except (KeyError, IndexError, ValueError) as exc:
+        raise SystemExit(f"invalid --output/output template {output_template!r}: {exc}") from None
+    settings = copy.copy(settings)
+    settings.output = output
+    if active_trip.color:
+        settings.theme_colors = {**settings.theme_colors, "trail": active_trip.color, "point": active_trip.color}
+
+    def locate(trip: Trip, cache_override: Path | None = None) -> list[Step]:
+        if trip.stops is not None:
+            steps = trip.stops
+            cache = cache_override or inline_cache_path(config_path, trip.name)
+        else:
+            steps = load_steps(Path(trip.file), trip.address_col, trip.label_col)
+            cache = cache_override or default_cache_path(Path(trip.file))
+        geocode_steps(steps, settings.user_agent, settings.lang, cache)
+        return steps
+
+    active_steps = locate(active_trip, cache_override=geocode_cache)
+    context_steps = [locate(t) for t in context_trips] if settings.show_context else []
+
+    # decided from the stops, before routing: off Mercator, flights aren't bowed
+    stops = [s for steps in (active_steps, *context_steps) for s in steps]
+    settings.projection = choose_projection(settings.projection, [s.lon for s in stops], [s.lat for s in stops],
+                                            animated=not snapshot)
+    logger.info("map projection: %s", settings.projection)
+    arc_height = settings.arc_height if settings.projection == "mercator" else 0.0
+
+    def route_of(trip: Trip, steps: list[Step]):
+        return build_route(steps, trip.mode or settings.mode, settings.osrm_url,
+                           trip.profile or settings.profile, settings.points_per_100km,
+                           arc_height, settings.osrm_timeout)
+
+    active_route = route_of(active_trip, active_steps)
+    schedule = None
+    if not snapshot:
+        schedule = build_timeline(active_route, active_steps, settings.fps, settings.duration,
+                                   settings.hold, settings.hold_labeled_only)
+
+    context = []
+    if settings.show_context:
+        context_color = settings.theme_colors["context_color"]
+        for trip, steps in zip(context_trips, context_steps):
+            croute = route_of(trip, steps)
+            color = (trip.color or settings.theme_colors["trail"]) if context_color == "inherit" else context_color
+            context.append((croute, color))
+            logger.info("context trip %r: %.1f km", trip.name, croute.total_km)
+
+    frame_info = (f"{len(schedule)} frames ({len(schedule)/settings.fps:.1f}s @ {settings.fps}fps)"
+                  if schedule is not None else "snapshot, no animation")
+    logger.info("active trip %r: %d stops, %.1f km total, %d path points, %s",
+                active_trip.name, len(active_steps), active_route.total_km,
+                len(active_route.lon), frame_info)
+    for s in active_steps:
+        tag = f" [{s.label}]" if s.label else ""
+        logger.info("  - %s%s  (%.4f, %.4f)", s.address, tag, s.lat, s.lon)
+
+    if dry_run:
+        return None
+
+    if snapshot:
+        if not keep_output_suffix and Path(settings.output).suffix.lower() in (".mp4", ".mov", ".gif"):
+            settings.output = str(Path(settings.output).with_suffix(".png"))
+        make_snapshot(active_route, active_steps, settings, context=context)
+    else:
+        animate = make_globe_animation if settings.projection == "orthographic" else make_animation
+        animate(active_route, active_steps, schedule, settings, context=context, progress=progress)
+    return Path(settings.output)
+
+
+def run(cfg: ConfigObj, *, input_file: str | None = None, address_col: str = "address",
+        label_col: str = "label", **options) -> Iterator[Path | None]:
+    """Render what a validated config asks for: trips.active, else every
+    configured trip, or the CSV/TSV `input_file` with those trips as context.
+
+    Lazily yields render_trip's result for each rendered trip; `options` are
+    render_trip's keyword arguments."""
+    settings = build_settings(cfg)
+    output_template = settings.output
+
+    trips: dict[str, Trip] = collect_trips(cfg)
+    active_name = cfg["trips"]["active"]
+
+    if input_file is not None:
+        for t in trips.values():
+            t.active = False
+        trips["cli"] = Trip(name="cli", file=input_file, address_col=address_col,
+                            label_col=label_col, active=True)
+        run_names = ["cli"]
+    else:
+        if not trips:
+            raise SystemExit("no trip to render: pass a CSV file, or use --config with [trips] sections")
+        if active_name is not None and active_name not in trips:
+            raise SystemExit(f"--trip {active_name!r} not found in config; available: {', '.join(trips)}")
+        if active_name is not None:
+            run_names = [active_name]
+        elif len(trips) == 1:
+            run_names = list(trips)
+        else:
+            run_names = list(trips)
+            if "{trip}" not in output_template and "{trip_index}" not in output_template:
+                raise SystemExit(
+                    f"no --trip given and {len(trips)} trips are configured ({', '.join(trips)}); "
+                    f"rendering all of them needs -o/output to contain {{trip}} or {{trip_index}} so each "
+                    f"gets its own file (e.g. -o 'out_{{trip}}.mp4'), or pick one with --trip NAME"
+                )
+            logger.warning("no --trip given, rendering all %d configured trips: %s",
+                            len(trips), ", ".join(trips))
+
+    for name in run_names:
+        yield render_trip(settings, output_template, trips, name, **options)

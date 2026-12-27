@@ -22,6 +22,9 @@ from .model import Route, Step
 
 logger = logging.getLogger(__name__)
 
+# the decorative bow of a flight arc stops here, short of the edge of the map
+MAX_ARC_LAT = 80.0
+
 
 def _geod():
     from pyproj import Geod
@@ -58,8 +61,14 @@ def build_flight_segment(a: Step, b: Step, points_per_100km: int, arc_height: fl
     dx, dy = lons[-1] - lons[0], lats[-1] - lats[0]
     norm = np.hypot(dx, dy) or 1.0
     perp_x, perp_y = -dy / norm, dx / norm
-    lons = lons + perp_x * bulge
-    lats = lats + perp_y * bulge
+    # flatten the bow as much as needed to keep it on the map (the great circle
+    # itself is left alone, however far north or south it goes)
+    rise = perp_y * bulge
+    room = np.maximum(MAX_ARC_LAT - np.sign(rise) * lats, 0.0)
+    over = np.abs(rise) > room
+    scale = np.min(room[over] / np.abs(rise[over]), initial=1.0)
+    lons = lons + perp_x * bulge * scale
+    lats = lats + rise * scale
     return list(zip(lons.tolist(), lats.tolist()))
 
 

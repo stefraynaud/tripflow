@@ -26,4 +26,4 @@ tripflow = "tripflow.cli:main"
 include = ["tripflow*"]
 
 [tool.setuptools.package-data]
-tripflow = ["configspec.ini", "example.cfg"]
+tripflow = ["configspec.ini", "example.cfg", "static/*"]

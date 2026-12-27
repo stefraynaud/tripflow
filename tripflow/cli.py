@@ -15,18 +15,15 @@
 from __future__ import annotations
 
 import argparse
-import copy
 import importlib.resources
 import logging
+import multiprocessing
 import shutil
 import sys
 from pathlib import Path
 
-from .config import apply_cli_overrides, build_settings, collect_trips, load_config
-from .geocode import default_cache_path, geocode_steps, inline_cache_path, load_steps
-from .model import Trip
-from .render import make_animation, make_snapshot
-from .routing import build_route, build_timeline
+from .config import apply_cli_overrides, load_config
+from .pipeline import run
 
 logger = logging.getLogger(__name__)
 
@@ -110,6 +107,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("-q", "--quiet", action="count", default=0,
                     help="decrease log detail (-q: errors only, -qq: nothing); repeatable")
 
+    g = p.add_argument_group("web interface")
+    g.add_argument("--web", action="store_true",
+                    help="edit and run configs in the browser, instead of rendering. INPUT is then the folder "
+                         "of the .cfg files (default: the folder of --config, else the current one)")
+    g.add_argument("--port", type=int, default=None,
+                    help="with --web: local port, 0 for any free one (8765 if omitted)")
+    g.add_argument("--no-browser", action="store_true", help="with --web: don't open the browser")
+
     g = p.add_argument_group("quick one-off trip (used with a positional input file)")
     g.add_argument("--address-col", default=None, help="column holding the address/place to geocode")
     g.add_argument("--label-col", default=None, help="column holding the (optional) label to display")
@@ -158,6 +163,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                          "(built-in: light, dark, satellite; define your own in the config)")
     g.add_argument("--tiles", dest="tiles", choices=["osm", "satellite", "none"], default=None,
                     help="basemap tile source, or 'none' for a plain vector basemap (no network needed)")
+    g.add_argument("--projection", dest="projection",
+                    choices=["mercator", "orthographic", "azimuthal", "auto"], default=None,
+                    help="map projection; 'auto' shows long trips on a globe [config: appearance.projection]")
     g.add_argument("--zoom", dest="zoom", type=int, default=None,
                     help="basemap tile zoom level (default: auto-picked from the route's extent)")
     g.add_argument("--padding", dest="padding", type=float, default=None,
@@ -194,79 +202,34 @@ def init_config(path: Path) -> None:
     print(f"wrote {path}")
 
 
-def render_trip(settings, output_template: str, args: argparse.Namespace,
-                 trips: dict[str, Trip], active_name: str) -> None:
-    for name, t in trips.items():
-        t.active = (name == active_name)
-    active_trip = trips[active_name]
-    context_trips = [t for t in trips.values() if not t.active]
+def start_web(args: argparse.Namespace) -> None:
+    # everything else is set in the page: refuse it rather than silently ignore it
+    defaults = vars(parse_args([]))
+    ignored = [name for name, value in vars(args).items()
+               if value != defaults[name] and name not in ("web", "input", "config", "port", "no_browser")]
+    if ignored:
+        flags = ", ".join("--" + name.replace("_", "-") for name in ignored)
+        raise SystemExit(f"--web can't be combined with {flags}: these are set in the web page")
+    from .web import DEFAULT_PORT, serve
 
-    trip_index = list(trips).index(active_name) + 1
-    try:
-        output = output_template.format(trip=active_trip.name, trip_index=trip_index)
-    except (KeyError, IndexError, ValueError) as exc:
-        raise SystemExit(f"invalid --output/output template {output_template!r}: {exc}") from None
-    settings = copy.copy(settings)
-    settings.output = output
-    if active_trip.color:
-        settings.theme_colors = {**settings.theme_colors, "trail": active_trip.color, "point": active_trip.color}
-
-    def resolve_trip(trip: Trip, cache_override: Path | None = None):
-        if trip.stops is not None:
-            steps = trip.stops
-            cache = cache_override or inline_cache_path(args.config, trip.name)
-        else:
-            steps = load_steps(Path(trip.file), trip.address_col, trip.label_col)
-            cache = cache_override or default_cache_path(Path(trip.file))
-        geocode_steps(steps, settings.user_agent, settings.lang, cache)
-        route = build_route(steps, trip.mode or settings.mode, settings.osrm_url,
-                             trip.profile or settings.profile, settings.points_per_100km,
-                             settings.arc_height, settings.osrm_timeout)
-        return steps, route
-
-    active_steps, active_route = resolve_trip(active_trip, cache_override=args.geocode_cache)
-    schedule = None
-    if not args.snapshot:
-        schedule = build_timeline(active_route, active_steps, settings.fps, settings.duration,
-                                   settings.hold, settings.hold_labeled_only)
-
-    context = []
-    if settings.show_context:
-        context_color = settings.theme_colors["context_color"]
-        for trip in context_trips:
-            _, croute = resolve_trip(trip)
-            color = (trip.color or settings.theme_colors["trail"]) if context_color == "inherit" else context_color
-            context.append((croute, color))
-            logger.info("context trip %r: %.1f km", trip.name, croute.total_km)
-
-    frame_info = (f"{len(schedule)} frames ({len(schedule)/settings.fps:.1f}s @ {settings.fps}fps)"
-                  if schedule is not None else "snapshot, no animation")
-    logger.info("active trip %r: %d stops, %.1f km total, %d path points, %s",
-                active_trip.name, len(active_steps), active_route.total_km,
-                len(active_route.lon), frame_info)
-    for s in active_steps:
-        tag = f" [{s.label}]" if s.label else ""
-        logger.info("  - %s%s  (%.4f, %.4f)", s.address, tag, s.lat, s.lon)
-
-    if args.dry_run:
-        return
-
-    if args.snapshot:
-        if args.output is None and Path(settings.output).suffix.lower() in (".mp4", ".mov", ".gif"):
-            settings.output = str(Path(settings.output).with_suffix(".png"))
-        make_snapshot(active_route, active_steps, settings, context=context)
-    else:
-        make_animation(active_route, active_steps, schedule, settings, context=context)
-    print(f"wrote {settings.output}")
+    serve(folder=Path(args.input) if args.input else None, config=args.config,
+          port=DEFAULT_PORT if args.port is None else args.port, open_browser=not args.no_browser)
 
 
 def main(argv: list[str] | None = None) -> None:
+    multiprocessing.freeze_support()  # needed by frozen (PyInstaller) Windows builds
     args = parse_args(argv)
     configure_logging(args.verbose, args.quiet, args.dry_run)
 
     if args.init_config is not None:
         init_config(args.init_config)
         return
+
+    if args.web:
+        start_web(args)
+        return
+    if args.port is not None or args.no_browser:
+        raise SystemExit("--port and --no-browser only apply with --web")
 
     if args.input is not None and not Path(args.input).exists():
         if args.trip is not None and args.trip != args.input:
@@ -280,45 +243,14 @@ def main(argv: list[str] | None = None) -> None:
 
     cfg = load_config(args.config)
     apply_cli_overrides(cfg, args)
-    settings = build_settings(cfg)
-    output_template = settings.output
 
-    trips: dict[str, Trip] = collect_trips(cfg)
-    active_name = cfg["trips"]["active"]
-
-    if args.input is not None:
-        for t in trips.values():
-            t.active = False
-        trips["cli"] = Trip(
-            name="cli",
-            file=args.input,
-            address_col=args.address_col or "address",
-            label_col=args.label_col or "label",
-            active=True,
-        )
-        run_names = ["cli"]
-    else:
-        if not trips:
-            raise SystemExit("no trip to render: pass a CSV file, or use --config with [trips] sections")
-        if active_name is not None and active_name not in trips:
-            raise SystemExit(f"--trip {active_name!r} not found in config; available: {', '.join(trips)}")
-        if active_name is not None:
-            run_names = [active_name]
-        elif len(trips) == 1:
-            run_names = list(trips)
-        else:
-            run_names = list(trips)
-            if "{trip}" not in output_template and "{trip_index}" not in output_template:
-                raise SystemExit(
-                    f"no --trip given and {len(trips)} trips are configured ({', '.join(trips)}); "
-                    f"rendering all of them needs -o/output to contain {{trip}} or {{trip_index}} so each "
-                    f"gets its own file (e.g. -o 'out_{{trip}}.mp4'), or pick one with --trip NAME"
-                )
-            logger.warning("no --trip given, rendering all %d configured trips: %s",
-                            len(trips), ", ".join(trips))
-
-    for name in run_names:
-        render_trip(settings, output_template, args, trips, name)
+    outputs = run(cfg, input_file=args.input, address_col=args.address_col or "address",
+                  label_col=args.label_col or "label", config_path=args.config,
+                  geocode_cache=args.geocode_cache, snapshot=args.snapshot, dry_run=args.dry_run,
+                  keep_output_suffix=args.output is not None)
+    for output in outputs:
+        if output is not None:
+            print(f"wrote {output}")
 
 
 if __name__ == "__main__":

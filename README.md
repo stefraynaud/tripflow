@@ -18,6 +18,10 @@ background for context.
 - **Road or flight routing**: real road routing via an OSRM server (with a
   graceful fallback to a curved line if a road route can't be found), or a
   great-circle arc for trips that cross oceans/continents.
+- **Long trips on a globe**: `appearance.projection = auto` (the default) keeps
+  Mercator for regional trips and switches to an orthographic globe for long
+  ones, turning to follow the traveller in animations (a still image of more
+  than a hemisphere is azimuthal).
 - **Multiple trips per config**: any trip not currently animating is drawn
   as a static, faded line in the background for geographic context. If no
   trip is picked (no `--trip`, nothing set as `active`), tripflow renders
@@ -69,6 +73,21 @@ tripflow --config mytrip.cfg
 
 If a `tripflow.cfg` file exists in the current directory, it's picked up
 automatically — `tripflow` on its own is then enough to render it.
+
+## Web interface
+
+```bash
+tripflow --web                        # the .cfg files of the current folder
+tripflow --web FOLDER
+tripflow --web -c FOLDER/trips.cfg    # opens that file first
+```
+
+Opens a local page (127.0.0.1 only) to edit the `.cfg` files, check them, and
+render snapshots or animations. `--port` and `--no-browser` adjust how it
+starts. The forms are generated from
+[`tripflow/configspec.ini`](tripflow/configspec.ini), so types, choices and
+defaults always match the command line. Relative paths in a config start at
+`FOLDER`, or at the folder of `--config`.
 
 ## Configuration
 

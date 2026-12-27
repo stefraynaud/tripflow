@@ -26,6 +26,15 @@ from .model import Route, Step
 
 logger = logging.getLogger(__name__)
 
+# northern/southern edge of Web Mercator, where map tiles stop
+MERCATOR_MAX_LAT = 85.0511
+# "auto" projection: how far (degrees) the stops must reach from their middle to
+# be shown on a globe, and beyond which one hemisphere can't hold them
+AUTO_GLOBE_DEG = 20.0
+AUTO_AZIMUTHAL_DEG = 80.0
+# tile water colors, to fill the caps the tiles don't cover
+TILE_WATER = {"osm": "#aad3df", "satellite": "#2d4075"}
+
 
 def resolve_ffmpeg() -> str | None:
     exe = shutil.which("ffmpeg")
@@ -44,7 +53,11 @@ def compute_extent(routes: list[Route], padding_frac: float) -> tuple[float, flo
     dlat = max(lat_max - lat_min, 0.05)
     pad_lon = dlon * padding_frac
     pad_lat = dlat * padding_frac
-    return (lon_min - pad_lon, lon_max + pad_lon, lat_min - pad_lat, lat_max + pad_lat)
+    # padding must not push the frame past the edge of the map (beyond the pole
+    # it can't even be projected); a route going further north/south still fits.
+    south = max(lat_min - pad_lat, min(-MERCATOR_MAX_LAT, lat_min))
+    north = min(lat_max + pad_lat, max(MERCATOR_MAX_LAT, lat_max))
+    return (lon_min - pad_lon, lon_max + pad_lon, south, north)
 
 
 def auto_zoom(extent: tuple[float, float, float, float], target_px: float) -> int:
@@ -57,6 +70,50 @@ def auto_zoom(extent: tuple[float, float, float, float], target_px: float) -> in
     target_tiles = max(target_px / 256.0, 1.0)
     zoom = np.ceil(np.log2(360.0 / span * target_tiles))
     return int(np.clip(zoom, 2, 15))
+
+
+def spherical_center(lon, lat) -> tuple[float, float, float]:
+    """(lon, lat) of the middle of some points on the sphere, and the angle in
+    degrees from there to the furthest one. Unaffected by the date line."""
+    lon, lat = np.radians(lon), np.radians(lat)
+    xyz = np.array([np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)])
+    # middle of the bounding box, so that densely sampled legs don't pull it
+    center = (xyz.min(axis=1) + xyz.max(axis=1)) / 2
+    center /= np.linalg.norm(center) or 1.0
+    radius = np.degrees(np.arccos(np.clip(center @ xyz, -1.0, 1.0))).max()
+    return (float(np.degrees(np.arctan2(center[1], center[0]))),
+            float(np.degrees(np.arcsin(np.clip(center[2], -1.0, 1.0)))), float(radius))
+
+
+def choose_projection(requested: str, lon, lat, animated: bool = False) -> str:
+    """The projection to use for these stops: `requested`, unless it is "auto"."""
+    if requested != "auto":
+        return requested
+    radius = spherical_center(lon, lat)[2]
+    if radius <= AUTO_GLOBE_DEG:
+        return "mercator"
+    # an animated globe turns with the traveller, so length doesn't matter; a
+    # still image of more than a hemisphere needs the flat azimuthal view
+    return "orthographic" if animated or radius <= AUTO_AZIMUTHAL_DEG else "azimuthal"
+
+
+def projected_extent(ax, routes: list[Route], padding_frac: float,
+                     aspect: float) -> tuple[float, float, float, float]:
+    """fill_extent for any projection: frame the points where they land."""
+    import cartopy.crs as ccrs
+
+    pts = ax.projection.transform_points(ccrs.PlateCarree(globe=ax.projection.globe),
+                                          np.concatenate([r.lon for r in routes]),
+                                          np.concatenate([r.lat for r in routes]))[:, :2]
+    seen = pts[np.isfinite(pts).all(axis=1)]
+    if len(seen) < len(pts):
+        logger.warning("part of the route is on the hidden side of the globe; "
+                        "use the azimuthal projection to see all of it")
+    low, high = seen.min(axis=0), seen.max(axis=0)
+    size = np.maximum(high - low, 50_000.0) * (1 + 2 * padding_frac)
+    cx, cy = (low + high) / 2
+    dx, dy = max(size[0], size[1] * aspect), max(size[1], size[0] / aspect)
+    return (cx - dx / 2, cx + dx / 2, cy - dy / 2, cy + dy / 2)
 
 
 def fill_extent(ax, lon_min: float, lon_max: float, lat_min: float, lat_max: float,
@@ -95,6 +152,49 @@ def follow_extent(ax, cur_lon: float, cur_lat: float, window_km: float,
     return (cx - half_x, cx + half_x, cy - half_y, cy + half_y)
 
 
+def add_title(fig, settings) -> None:
+    theme = settings.theme_colors
+    if settings.title:
+        fig.text(0.5, 0.96, settings.title, ha="center", va="top", fontsize=settings.title_fontsize,
+                  color=theme["label_fg"], fontweight="bold",
+                  bbox=dict(boxstyle="round,pad=0.4", fc=theme["label_bg"], ec="none", alpha=0.85))
+
+
+def add_progress_text(fig, settings):
+    """The empty distance readout, or None if it is turned off."""
+    theme = settings.theme_colors
+    if not settings.show_progress:
+        return None
+    return fig.text(0.98, 0.02, "", ha="right", va="bottom", fontsize=10, color=theme["label_fg"],
+                     bbox=dict(boxstyle="round,pad=0.3", fc=theme["label_bg"], ec="none", alpha=0.8))
+
+
+def format_progress(km: float, total_km: float) -> str:
+    return f"{km:6.1f} / {total_km:.1f} km  ({100*km/total_km:5.1f}%)"
+
+
+def save_animation(anim, fig, settings, n_frames: int, progress=None) -> None:
+    """Encode to settings.output (gif through Pillow, else ffmpeg) and close."""
+    import matplotlib
+    import matplotlib.pyplot as plt
+    from matplotlib.animation import FFMpegWriter, PillowWriter
+
+    out_path = Path(settings.output)
+    if out_path.suffix.lower() == ".gif":
+        writer = PillowWriter(fps=settings.fps)
+    else:
+        ffmpeg_path = resolve_ffmpeg()
+        if ffmpeg_path:
+            matplotlib.rcParams["animation.ffmpeg_path"] = ffmpeg_path
+        writer = FFMpegWriter(fps=settings.fps, bitrate=settings.bitrate)
+
+    logger.info("rendering %d frames -> %s", n_frames, out_path)
+    t0 = time.time()
+    anim.save(str(out_path), writer=writer, dpi=settings.dpi, progress_callback=progress)
+    logger.info("done in %.1fs", time.time() - t0)
+    plt.close(fig)
+
+
 def _setup_map(route: Route, context: list[tuple[Route, str]], settings):
     """Build the figure/axes, basemap, other-trip context lines and full-route
     preview shared by both the animated render and the static snapshot."""
@@ -103,7 +203,8 @@ def _setup_map(route: Route, context: list[tuple[Route, str]], settings):
     import cartopy.feature as cfeature
 
     theme = settings.theme_colors
-    extent = compute_extent([route, *(r for r, _ in context)], settings.padding)
+    routes = [route, *(r for r, _ in context)]
+    extent = compute_extent(routes, settings.padding)
     fig_aspect = settings.figsize[0] / settings.figsize[1]
 
     tiler = None
@@ -114,14 +215,29 @@ def _setup_map(route: Route, context: list[tuple[Route, str]], settings):
     # use the tiles' own (web-Mercator-like) projection for the axes so tiles are
     # drawn native, with no resampling blur; fall back to a plain Mercator otherwise.
     axes_proj = tiler.crs if tiler is not None else ccrs.Mercator()
+    lon = np.concatenate([r.lon for r in routes])
+    lat = np.concatenate([r.lat for r in routes])
+    projection = choose_projection(settings.projection, lon, lat)
+    if projection != "mercator":
+        center_lon, center_lat, _ = spherical_center(lon, lat)
+        other = ccrs.Orthographic if projection == "orthographic" else ccrs.AzimuthalEquidistant
+        axes_proj = other(center_lon, center_lat, globe=axes_proj.globe)
     # crs that route/label lon/lat coordinates are given in -- must share axes_proj's
     # globe (a sphere for tile CRSs, the WGS84 ellipsoid otherwise), or every plotted
     # point comes out shifted by tens of km north/south of the tiles.
-    proj = ccrs.PlateCarree(globe=axes_proj.globe)
+    # Geodetic draws each segment the short way round, across the date line too.
+    proj = (ccrs.PlateCarree if projection == "mercator" else ccrs.Geodetic)(globe=axes_proj.globe)
 
     fig = plt.figure(figsize=settings.figsize, dpi=settings.dpi)
     ax = fig.add_axes([0, 0, 1, 1], projection=axes_proj)
-    ax.set_extent(fill_extent(ax, *extent, fig_aspect), crs=axes_proj)
+    if projection == "mercator":
+        ax.set_extent(fill_extent(ax, *extent, fig_aspect), crs=axes_proj)
+    else:
+        # set_xlim/ylim, as the frame may reach beyond the edge of the globe
+        x0, x1, y0, y1 = projected_extent(ax, routes, settings.padding, fig_aspect)
+        ax.set_xlim(x0, x1)
+        ax.set_ylim(y0, y1)
+        fig.set_facecolor(theme["label_bg"])
 
     if tiler is not None:
         # basemap text is sized for the zoom level it's drawn at: matching zoom to
@@ -133,7 +249,12 @@ def _setup_map(route: Route, context: list[tuple[Route, str]], settings):
         target_px = settings.figsize[0] * settings.dpi / 3
         zoom = settings.zoom if settings.zoom is not None else auto_zoom(extent, target_px)
         logger.info("basemap zoom level: %d", zoom)
-        ax.add_image(tiler, zoom)
+        if projection == "mercator":
+            ax.add_image(tiler, zoom)
+        else:
+            ax.patch.set_facecolor(TILE_WATER[settings.tiles])
+            # resample on a grid as fine as the output, not cartopy's coarse default
+            ax.add_image(tiler, min(zoom, 6), regrid_shape=int(settings.figsize[0] * settings.dpi))
     else:
         ax.add_feature(cfeature.OCEAN, facecolor=theme["ocean"])
         ax.add_feature(cfeature.LAND, facecolor=theme["land"])
@@ -157,15 +278,12 @@ def _setup_map(route: Route, context: list[tuple[Route, str]], settings):
         ax.plot(route.lon, route.lat, color=theme["route"], linewidth=settings.line_width * 0.6,
                 alpha=0.5, transform=proj, zorder=2)
 
-    if settings.title:
-        fig.text(0.5, 0.96, settings.title, ha="center", va="top", fontsize=settings.title_fontsize,
-                  color=theme["label_fg"], fontweight="bold",
-                  bbox=dict(boxstyle="round,pad=0.4", fc=theme["label_bg"], ec="none", alpha=0.85))
+    add_title(fig, settings)
 
     return fig, ax, proj, axes_proj, theme, fig_aspect
 
 
-def _label_text_for(step: Step, settings) -> str:
+def label_text_for(step: Step, settings) -> str:
     if step.label:
         return step.label
     return step.address if settings.label_all else ""
@@ -184,13 +302,14 @@ def _gaussian_blur_filter(sigma: float):
     return filter_func
 
 
-def _draw_trail_shadow(ax, fig, proj, lon, lat, linewidth: float, zorder: float):
+def draw_trail_shadow(ax, fig, proj, lon, lat, linewidth: float, zorder: float):
     """A soft, blurred drop shadow drawn just beneath the trail. Returns the
     Line2D so callers can update its data (e.g. per animation frame)."""
     from matplotlib.transforms import offset_copy
 
     offset = linewidth * 0.5
-    shadow_transform = offset_copy(proj._as_mpl_transform(ax), fig=fig, x=offset, y=-offset, units="points")
+    base = ax.transData if proj is None else proj._as_mpl_transform(ax)
+    shadow_transform = offset_copy(base, fig=fig, x=offset, y=-offset, units="points")
     shadow_line, = ax.plot(lon, lat, color="black", linewidth=linewidth * 1.3, alpha=0.45,
                             solid_capstyle="round", transform=shadow_transform, zorder=zorder)
     shadow_line.set_agg_filter(_gaussian_blur_filter(sigma=2.5))
@@ -218,7 +337,7 @@ def make_snapshot(route: Route, steps: list[Step], settings, context: list[tuple
     fig, ax, proj, axes_proj, theme, fig_aspect = _setup_map(route, context, settings)
 
     if settings.trail_shadow:
-        _draw_trail_shadow(ax, fig, proj, route.lon, route.lat, settings.line_width, zorder=2.5)
+        draw_trail_shadow(ax, fig, proj, route.lon, route.lat, settings.line_width, zorder=2.5)
     ax.plot(route.lon, route.lat, color=theme["trail"], linewidth=settings.line_width,
             transform=proj, zorder=3, solid_capstyle="round")
     for lon, lat in ((route.lon[0], route.lat[0]), (route.lon[-1], route.lat[-1])):
@@ -227,7 +346,7 @@ def make_snapshot(route: Route, steps: list[Step], settings, context: list[tuple
 
     for i, wp in enumerate(route.waypoint_idx):
         step = steps[i]
-        text = _label_text_for(step, settings)
+        text = label_text_for(step, settings)
         if not text:
             continue
         ax.plot(step.lon, step.lat, marker="o", markersize=settings.point_size * 0.7,
@@ -242,39 +361,36 @@ def make_snapshot(route: Route, steps: list[Step], settings, context: list[tuple
 
 
 def make_animation(route: Route, steps: list[Step], schedule: np.ndarray, settings,
-                    context: list[tuple[Route, str]] = ()) -> None:
+                    context: list[tuple[Route, str]] = (), progress=None) -> None:
     """Render the animation.
 
     `context` is a list of (route, color) pairs for other trips that should
-    appear as static, faded lines behind the animated one.
+    appear as static, faded lines behind the animated one. `progress`, if
+    given, is called as progress(frame_index, n_frames) while encoding.
     """
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    from matplotlib.animation import FuncAnimation, FFMpegWriter, PillowWriter
+    from matplotlib.animation import FuncAnimation
 
     fig, ax, proj, axes_proj, theme, fig_aspect = _setup_map(route, context, settings)
 
     shadow_line = None
     if settings.trail_shadow:
-        shadow_line = _draw_trail_shadow(ax, fig, proj, [], [], settings.line_width, zorder=2.5)
+        shadow_line = draw_trail_shadow(ax, fig, proj, [], [], settings.line_width, zorder=2.5)
     trail_line, = ax.plot([], [], color=theme["trail"], linewidth=settings.line_width, transform=proj, zorder=3,
                            solid_capstyle="round")
     point, = ax.plot([], [], marker="o", markersize=settings.point_size, color=theme["point"],
                       markeredgecolor="white", markeredgewidth=1.5, transform=proj, zorder=5)
 
-    progress_text = None
-    if settings.show_progress:
-        progress_text = fig.text(0.98, 0.02, "", ha="right", va="bottom", fontsize=10,
-                                  color=theme["label_fg"],
-                                  bbox=dict(boxstyle="round,pad=0.3", fc=theme["label_bg"], ec="none", alpha=0.8))
+    progress_text = add_progress_text(fig, settings)
 
     label_artists = []
     revealed = [False] * len(steps)
 
     def reveal_label(i: int):
         step = steps[i]
-        text = _label_text_for(step, settings)
+        text = label_text_for(step, settings)
         if not text or revealed[i]:
             return
         revealed[i] = True
@@ -305,11 +421,13 @@ def make_animation(route: Route, steps: list[Step], schedule: np.ndarray, settin
                 reveal_label(i)
 
         if settings.follow:
-            ax.set_extent(follow_extent(ax, cur_lon, cur_lat, settings.follow_window_km, fig_aspect),
-                           crs=axes_proj)
+            x0, x1, y0, y1 = follow_extent(ax, cur_lon, cur_lat, settings.follow_window_km, fig_aspect)
+            if np.isfinite([x0, x1, y0, y1]).all():  # not behind an orthographic globe
+                ax.set_xlim(x0, x1)
+                ax.set_ylim(y0, y1)
 
         if progress_text is not None:
-            progress_text.set_text(f"{km:6.1f} / {route.total_km:.1f} km  ({100*km/route.total_km:5.1f}%)")
+            progress_text.set_text(format_progress(km, route.total_km))
 
         artists = [trail_line, point]
         if shadow_line is not None:
@@ -320,17 +438,4 @@ def make_animation(route: Route, steps: list[Step], schedule: np.ndarray, settin
 
     anim = FuncAnimation(fig, update, frames=n_frames, interval=1000 / settings.fps, blit=False)
 
-    out_path = Path(settings.output)
-    if out_path.suffix.lower() == ".gif":
-        writer = PillowWriter(fps=settings.fps)
-    else:
-        ffmpeg_path = resolve_ffmpeg()
-        if ffmpeg_path:
-            matplotlib.rcParams["animation.ffmpeg_path"] = ffmpeg_path
-        writer = FFMpegWriter(fps=settings.fps, bitrate=settings.bitrate)
-
-    logger.info("rendering %d frames -> %s", n_frames, out_path)
-    t0 = time.time()
-    anim.save(str(out_path), writer=writer, dpi=settings.dpi)
-    logger.info("done in %.1fs", time.time() - t0)
-    plt.close(fig)
+    save_animation(anim, fig, settings, n_frames, progress)

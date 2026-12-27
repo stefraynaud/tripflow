@@ -15,10 +15,11 @@
 from __future__ import annotations
 
 import importlib.resources
+from collections.abc import Mapping
 from pathlib import Path
 from types import SimpleNamespace
 
-from configobj import ConfigObj, flatten_errors
+from configobj import ConfigObj, ConfigObjError, flatten_errors
 from configobj.validate import Validator
 
 from .model import Step, Trip
@@ -31,6 +32,7 @@ CONFIGSPEC_PATH = importlib.resources.files("tripflow") / "configspec.ini"
 CLI_TO_CONFIG = {
     "theme": ("appearance", "theme"),
     "tiles": ("appearance", "tiles"),
+    "projection": ("appearance", "projection"),
     "zoom": ("appearance", "zoom"),
     "padding": ("appearance", "padding"),
     "figsize": ("appearance", "figsize"),
@@ -71,11 +73,14 @@ CLI_TO_CONFIG = {
 FLAT_SECTIONS = ("geocoding", "routing", "timing")
 
 
-def load_config(path: Path | None) -> ConfigObj:
+def load_config(source: Path | Mapping | None) -> ConfigObj:
+    """Load and validate a config file, or an in-memory mapping shaped like
+    one, filling every omitted key with its configspec default."""
+    path = None if isinstance(source, Mapping) else source
     try:
-        cfg = ConfigObj(str(path) if path else None, configspec=str(CONFIGSPEC_PATH),
-                         encoding="utf-8", file_error=True)
-    except OSError as exc:
+        infile = source if isinstance(source, Mapping) else (str(path) if path else None)
+        cfg = ConfigObj(infile, configspec=str(CONFIGSPEC_PATH), encoding="utf-8", file_error=True)
+    except (OSError, ConfigObjError) as exc:
         raise SystemExit(f"could not read config file {path}: {exc}") from None
     validator = Validator()
     result = cfg.validate(validator, copy=True, preserve_errors=True)
@@ -84,6 +89,74 @@ def load_config(path: Path | None) -> ConfigObj:
                               for section, key, error in flatten_errors(cfg, result))
         raise SystemExit(f"invalid configuration{f' ({path})' if path else ''}: {problems}")
     return cfg
+
+
+def read_config_values(path: Path) -> dict:
+    """The keys a config file sets itself (no defaults), converted to the
+    types the configspec gives them."""
+    cfg = load_config(path)
+
+    def pick(typed, raw):
+        return {k: pick(typed[k], v) if isinstance(v, dict) else typed[k] for k, v in raw.items()}
+
+    return pick(cfg, ConfigObj(str(path), encoding="utf-8"))
+
+
+def write_config(values: Mapping, path: Path) -> None:
+    """Make `path` hold exactly `values` (validated first), keeping the
+    comments of the entries an existing file already has."""
+    load_config(values)
+    # rewriting restyles quotes and blank lines: leave an unchanged file alone
+    if path.exists() and read_config_values(path) == values:
+        return
+    cfg = ConfigObj(str(path) if path.exists() else None, encoding="utf-8")
+    cfg.filename = str(path)
+
+    def replace(section, new):
+        for key in list(section):
+            if key not in new or isinstance(new[key], Mapping) != isinstance(section[key], dict):
+                del section[key]
+        for key, value in new.items():
+            if not isinstance(value, Mapping):
+                section[key] = value
+                continue
+            if key not in section:
+                section[key] = {}
+            replace(section[key], value)
+        section.sections.sort(key=list(new).index)
+
+    replace(cfg, values)
+    cfg.write()
+
+
+def describe_configspec() -> dict:
+    """The configspec as plain data, for front ends that build their forms
+    from it: {"fields": {key: {type, args, default, help}}, "sections":
+    {name: <same shape>}, "help": ...}. A section named __many__ is the
+    template for user-named subsections."""
+    spec = ConfigObj(str(CONFIGSPEC_PATH), encoding="utf-8", list_values=False, _inspec=True)
+    validator = Validator()
+
+    def comment(lines):
+        return " ".join(line.strip().lstrip("#").strip() for line in lines).strip()
+
+    def describe(section):
+        fields = {}
+        for key in section.scalars:
+            check = section[key]
+            kind, args, kwargs, _ = validator._parse_with_caching(check)
+            fields[key] = {
+                "type": kind,
+                "args": list(args),
+                "limits": kwargs,
+                "default": validator.get_default_value(check),
+                "help": comment(section.comments.get(key, [])),
+            }
+        sections = {name: {**describe(section[name]), "help": comment(section.comments.get(name, []))}
+                    for name in section.sections}
+        return {"fields": fields, "sections": sections}
+
+    return describe(spec)
 
 
 def apply_cli_overrides(cfg: ConfigObj, args) -> None:

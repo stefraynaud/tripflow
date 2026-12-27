@@ -1,0 +1,420 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tripflow</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: light-dark(#f4f5f8, #0e1117);
+    --card: light-dark(#fff, #171b24);
+    --field: light-dark(#fff, #0f131b);
+    --text: light-dark(#1b1f27, #e6e9ef);
+    --muted: light-dark(#697080, #8b93a5);
+    --line: light-dark(#e2e5ec, #272d3a);
+    --accent: light-dark(#6d28d9, #a78bfa);
+    --on-accent: light-dark(#fff, #17112b);
+    --error: light-dark(#c0262d, #ff7b81);
+    --warn: light-dark(#a15c00, #f2b45a);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, sans-serif; background: var(--bg); color: var(--text); }
+  header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 20px;
+           background: var(--card); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; }
+  h1 { font-size: 18px; margin: 0 12px 0 0; letter-spacing: -.02em; }
+  h1 span { color: var(--accent); }
+  .spacer { flex: 1; }
+  input, select, textarea, button { font: inherit; color: inherit; background: var(--field);
+           border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+  :is(input, select, textarea, button):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  button { cursor: pointer; font-weight: 500; }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  button.link { border: 0; background: none; padding: 0 4px; color: var(--muted); }
+  main { display: grid; grid-template-columns: minmax(360px, 1fr) minmax(360px, 1.2fr); gap: 20px; padding: 20px;
+         align-items: start; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+  nav { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 12px; }
+  nav button { border-color: transparent; background: none; text-transform: capitalize; }
+  nav button[aria-selected=true] { background: var(--card); border-color: var(--line); color: var(--accent); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px;
+          margin-bottom: 12px; }
+  .card > h2 { display: flex; align-items: center; gap: 8px; font-size: 14px; margin: 0 0 10px;
+          text-transform: capitalize; }
+  .card > h2 input { font-weight: 600; flex: 1; }
+  .help { color: var(--muted); font-size: 12px; margin: -4px 0 10px; }
+  .fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px 14px; }
+  .field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .field.wide { grid-column: 1 / -1; }
+  .field label { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); }
+  .field.set label { color: var(--accent); font-weight: 600; }
+  .field label button { visibility: hidden; margin-left: auto; }
+  .field.set label button { visibility: visible; }
+  .row { display: flex; gap: 6px; }
+  .row > :is(input, select) { flex: 1; width: 100%; min-width: 0; }
+  textarea { width: 100%; min-height: 130px; resize: vertical; font: 13px/1.5 ui-monospace, monospace; }
+  .swatch { width: 11px; height: 11px; border-radius: 3px; border: 1px solid var(--line); }
+  .preview { position: sticky; top: 72px; }
+  #outputs :is(img, video) { display: block; width: 100%; border-radius: 8px; margin-bottom: 4px; }
+  #outputs figure { margin: 0 0 14px; }
+  #outputs figcaption { font-size: 12px; color: var(--muted); }
+  progress { width: 100%; height: 8px; accent-color: var(--accent); }
+  #log { margin: 0; max-height: 260px; overflow: auto; font: 12px/1.5 ui-monospace, monospace;
+         white-space: pre-wrap; }
+  #log .ERROR { color: var(--error); }
+  #log .WARNING { color: var(--warn); }
+  #status.ERROR { color: var(--error); }
+  #status { color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>trip<span>flow</span></h1>
+  <select id="picker" aria-label="Open a config file"></select>
+  <input id="name" aria-label="File name" size="22" spellcheck="false">
+  <button id="save">Save</button>
+  <span id="status" role="status"></span>
+  <span class="spacer"></span>
+  <button data-run="check" title="Geocode and build routes without rendering">Check</button>
+  <button data-run="snapshot" title="Single image of the whole route">Snapshot</button>
+  <button data-run="animation" class="primary">Render animation</button>
+  <button id="cancel" disabled>Cancel</button>
+</header>
+<main>
+  <section>
+    <nav id="tabs" role="tablist"></nav>
+    <div id="form"></div>
+  </section>
+  <section class="preview">
+    <div class="card">
+      <h2>Result</h2>
+      <progress id="progress" max="1" value="0" hidden></progress>
+      <div id="outputs"><div class="help">Nothing rendered yet.</div></div>
+    </div>
+    <div class="card">
+      <h2>Log</h2>
+      <pre id="log"></pre>
+    </div>
+  </section>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key in node) node[key] = value;
+    else node.setAttribute(key, value);
+  }
+  node.append(...children);
+  return node;
+}
+
+async function api(path, body) {
+  const options = body && { method: "POST", headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify(body) };
+  const response = await fetch(path, options);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error);
+  return data;
+}
+
+const state = { spec: null, configs: [], values: {}, loaded: "", tab: "trips", dirty: false };
+// selects whose choices are the names of user-editable subsections
+const CHOICES = { "appearance.theme": "themes", "trips.active": "trips" };
+
+function status(text, level = "") {
+  $("status").textContent = text;
+  $("status").className = level;
+}
+
+function touched() {
+  state.dirty = true;
+  status("unsaved changes");
+}
+
+// Sections are plain objects; lists (figsize) are values.
+const isSection = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+
+function entryNames(section) {
+  const builtIn = Object.keys(state.spec.sections[section].sections).filter((n) => n !== "__many__");
+  const own = Object.keys(state.values[section] || {}).filter((n) => isSection(state.values[section][n]));
+  return [...new Set([...builtIn, ...own])];
+}
+
+function lookup(path) {
+  return path.reduce((node, key) => node?.[key], state.values);
+}
+
+function assign(path, value) {
+  let node = state.values;
+  for (const key of path.slice(0, -1)) node = node[key] ??= {};
+  if (value === undefined) delete node[path.at(-1)];
+  else node[path.at(-1)] = value;
+  touched();
+}
+
+// Drop sections left empty by resets, but keep user entries (trips, themes).
+function pruned() {
+  const prune = (node, depth, collection) => Object.fromEntries(Object.entries(node).flatMap(([key, v]) => {
+    if (!isSection(v)) return [[key, v]];
+    const isCollection = depth === 0 && "__many__" in (state.spec.sections[key]?.sections || {});
+    const child = prune(v, depth + 1, isCollection);
+    const userEntry = collection && !(key in state.spec.sections.themes.sections);
+    return Object.keys(child).length || userEntry ? [[key, child]] : [];
+  }));
+  return prune(state.values, 0, false);
+}
+
+const shown = (v) => Array.isArray(v) ? v.join(" × ") : v === true ? "on" : v === false ? "off" : v ?? "none";
+
+function field(path, key, spec) {
+  const id = path.join("/");
+  const value = lookup(path);
+  const box = el("div", { className: "field" });
+  const label = el("label", { htmlFor: id, title: spec.help }, key.replaceAll("_", " "));
+  const reset = el("button", { type: "button", className: "link", title: "Back to default", textContent: "↺" });
+  const refresh = (v) => box.classList.toggle("set", v !== undefined);
+  const set = (v) => { assign(path, v); refresh(v); };
+  reset.onclick = () => { assign(path, undefined); box.replaceWith(field(path, key, spec)); };
+  box.append(label);
+  refresh(value);
+
+  const collection = CHOICES[path.join(".")];
+  if (spec.type === "option" || spec.type === "boolean" || collection) {
+    const choices = spec.type === "boolean" ? [[true, "on"], [false, "off"]]
+      : (collection ? entryNames(collection) : spec.args).map((v) => [v, v]);
+    const select = el("select", { id }, el("option", { value: "", textContent: `default (${shown(spec.default)})` }));
+    for (const [v, text] of choices) select.append(el("option", { value: String(v), textContent: text }));
+    if (value !== undefined && !choices.some(([v]) => v === value))
+      select.append(el("option", { value: String(value), textContent: `${value} (unknown)` }));
+    select.value = value === undefined ? "" : String(value);
+    select.onchange = () => set(select.value === "" ? undefined
+      : spec.type === "boolean" ? select.value === "true" : select.value);
+    box.append(el("div", { className: "row" }, select));
+  } else if (spec.type.endsWith("_list")) {
+    const size = Number(spec.limits.max) || spec.default.length;
+    const inputs = Array.from({ length: size }, (_, i) => el("input", {
+      id: i ? `${id}/${i}` : id, type: "number", step: "any",
+      placeholder: spec.default?.[i] ?? "", value: value?.[i] ?? "" }));
+    for (const input of inputs) input.oninput = () => set(inputs.every((n) => n.value === "") ? undefined
+      : inputs.map((n, i) => n.value === "" ? spec.default[i] : Number(n.value)));
+    box.append(el("div", { className: "row" }, ...inputs));
+  } else if (key === "stops") {
+    box.classList.add("wide");
+    const tidy = (text) => text.split("\n").map((l) => l.trim()).filter(Boolean);
+    const area = el("textarea", { id, spellcheck: false, value: tidy(value || "").join("\n"),
+      placeholder: "Boston, MA, USA = Boston\nProvidence, RI, USA = Providence\n\n…or the path of a CSV/TSV file" });
+    area.oninput = () => {
+      const lines = tidy(area.value);
+      set(lines.length > 1 ? `\n${lines.join("\n")}\n` : lines[0]);
+    };
+    box.append(area, el("span", { className: "help", textContent: "One stop per line: address = label (optional)." }));
+  } else {
+    const numeric = spec.type === "integer" || spec.type === "float";
+    const input = el("input", { id, type: numeric ? "number" : "text", placeholder: shown(spec.default),
+      step: spec.type === "integer" ? "1" : "any", value: value ?? "", spellcheck: false });
+    const swatch = el("span", { className: "swatch" });
+    const paint = () => {
+      const color = input.value || spec.default || "";
+      swatch.hidden = !(path[0] === "themes" || key === "color") || !CSS.supports("color", color);
+      swatch.style.background = color;
+    };
+    input.oninput = () => {
+      set(input.value === "" ? undefined : numeric ? Number(input.value) : input.value);
+      paint();
+    };
+    paint();
+    label.append(swatch);
+    box.append(el("div", { className: "row" }, input));
+  }
+  label.append(reset);
+  if (spec.help) box.title = spec.help;
+  return box;
+}
+
+const grid = (path, fields) =>
+  el("div", { className: "fields" }, ...Object.entries(fields).map(([k, s]) => field([...path, k], k, s)));
+
+function card(title, help, ...content) {
+  const head = typeof title === "string" ? el("h2", {}, title) : title;
+  return el("div", { className: "card" }, head, ...(help ? [el("p", { className: "help", textContent: help })] : []),
+            ...content);
+}
+
+function sectionCards(path, title, spec) {
+  const cards = Object.keys(spec.fields).length ? [card(title, spec.help, grid(path, spec.fields))] : [];
+  for (const [name, sub] of Object.entries(spec.sections)) cards.push(...sectionCards([...path, name], name, sub));
+  return cards;
+}
+
+function rename(section, from, to) {
+  if (!to || to === from) return;
+  if (entryNames(section).includes(to) || to in state.spec.sections[section].fields)
+    return status(`"${to}" already exists`, "ERROR");
+  state.values[section] = Object.fromEntries(
+    Object.entries(state.values[section]).map(([k, v]) => [k === from ? to : k, v]));
+  if (section === "trips" && state.values.trips.active === from) state.values.trips.active = to;
+  if (section === "themes" && state.values.appearance?.theme === from) state.values.appearance.theme = to;
+  touched();
+}
+
+// [trips] and [themes]: a few settings of their own, then user-named entries.
+function collectionCards(section, spec) {
+  const noun = section.replace(/s$/, "");
+  const cards = Object.keys(spec.fields).length ? [card(section, spec.help, grid([section], spec.fields))] : [];
+  for (const name of entryNames(section)) {
+    const builtIn = name in spec.sections;
+    const entry = spec.sections[builtIn ? name : "__many__"];
+    let head = name;
+    if (!builtIn) {
+      const input = el("input", { value: name, "aria-label": `${noun} name` });
+      input.onchange = () => { rename(section, name, input.value.trim()); render(); };
+      const remove = el("button", { type: "button", className: "link", textContent: "Remove" });
+      remove.onclick = () => {
+        if (!confirm(`Remove ${noun} "${name}"?`)) return;
+        delete state.values[section][name];
+        if (state.values.trips?.active === name && section === "trips") delete state.values.trips.active;
+        touched();
+        render();
+      };
+      head = el("h2", {}, input, remove);
+    }
+    cards.push(card(head, "", grid([section, name], entry.fields)));
+  }
+  const add = el("button", { type: "button", textContent: `+ Add ${noun}` });
+  add.onclick = () => {
+    const taken = entryNames(section);
+    let i = 1;
+    while (taken.includes(`${noun} ${i}`)) i++;
+    (state.values[section] ??= {})[`${noun} ${i}`] = {};
+    touched();
+    render();
+  };
+  return [...cards, add];
+}
+
+function render() {
+  const { sections } = state.spec;
+  // trips first: it is what gets edited most
+  const tabs = Object.keys(sections).sort((a, b) => (b === "trips") - (a === "trips"));
+  $("tabs").replaceChildren(...tabs.map((name) => {
+    const tab = el("button", { type: "button", role: "tab", textContent: name,
+                               "aria-selected": String(name === state.tab) });
+    tab.onclick = () => { state.tab = name; render(); };
+    return tab;
+  }));
+  const spec = sections[state.tab];
+  $("form").replaceChildren(...("__many__" in spec.sections
+    ? collectionCards(state.tab, spec) : sectionCards([state.tab], state.tab, spec)));
+}
+
+function fillPicker() {
+  $("picker").replaceChildren(
+    el("option", { value: "", textContent: "New config…" }),
+    ...state.configs.map((c) => el("option", { value: c, textContent: c })));
+  $("picker").value = state.loaded;
+}
+
+async function open(name) {
+  const values = name ? (await api(`/api/config?name=${encodeURIComponent(name)}`)).values : {};
+  Object.assign(state, { values, loaded: name, dirty: false });
+  $("name").value = name || "tripflow.cfg";
+  fillPicker();
+  render();
+  status(name ? "" : "new config");
+}
+
+async function save() {
+  const name = $("name").value.trim();
+  if (name !== state.loaded && state.configs.includes(name) && !confirm(`Overwrite ${name}?`)) return;
+  const { configs } = await api("/api/config", { name, values: pruned() });
+  Object.assign(state, { configs, loaded: name, dirty: false });
+  fillPicker();
+  status("saved");
+}
+
+function setRunning(running) {
+  for (const button of document.querySelectorAll("[data-run]")) button.disabled = running;
+  $("cancel").disabled = !running;
+  if (!running) $("progress").hidden = true;
+}
+
+function show(event) {
+  if (event.type === "log") {
+    $("log").append(el("div", { className: event.level, textContent: event.text }));
+    $("log").scrollTop = $("log").scrollHeight;
+  } else if (event.type === "progress") {
+    Object.assign($("progress"), { hidden: false, max: event.total, value: event.done });
+    status(`rendering frame ${event.done} / ${event.total}`);
+  } else if (event.type === "output") {
+    const src = `/output?path=${encodeURIComponent(event.path)}&t=${Date.now()}`;
+    const media = /\.(mp4|mov|webm)$/i.test(event.path)
+      ? el("video", { src, controls: true, loop: true, muted: true, autoplay: true })
+      : el("img", { src, alt: event.name });
+    $("outputs").append(el("figure", {}, media,
+      el("figcaption", {}, el("a", { href: src, download: event.name.split(/[\\/]/).at(-1) }, event.name))));
+  } else if (event.type === "end") {
+    if (event.ok || event.cancelled) status(event.ok ? "done" : "cancelled");
+    else status("run failed — see log", "ERROR");
+  }
+}
+
+async function follow() {
+  setRunning(true);
+  let since = 0;
+  let job;
+  do {
+    job = await api(`/api/job?since=${since}`);
+    job.events.forEach(show);
+    since += job.events.length;
+    if (job.running) await new Promise((resolve) => setTimeout(resolve, 400));
+  } while (job.running);
+  setRunning(false);
+}
+
+async function start(mode) {
+  await api("/api/run", { name: $("name").value.trim(), values: pruned(), mode });
+  $("log").replaceChildren();
+  if (mode !== "check") $("outputs").replaceChildren();
+  status("running…");
+  await follow();
+}
+
+const guard = (action) => async (...args) => {
+  try {
+    await action(...args);
+  } catch (error) {
+    status("error — see log", "ERROR");
+    show({ type: "log", level: "ERROR", text: error.message });
+    setRunning(false);
+  }
+};
+
+$("save").onclick = guard(save);
+$("cancel").onclick = guard(() => api("/api/cancel", {}));
+for (const button of document.querySelectorAll("[data-run]")) button.onclick = guard(() => start(button.dataset.run));
+$("picker").onchange = guard(async () => {
+  if (state.dirty && !confirm("Discard unsaved changes?")) $("picker").value = state.loaded;
+  else await open($("picker").value);
+});
+addEventListener("keydown", (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); guard(save)(); }
+});
+addEventListener("beforeunload", (e) => { if (state.dirty) e.preventDefault(); });
+
+guard(async () => {
+  const init = await api("/api/init");
+  Object.assign(state, { spec: init.spec, configs: init.configs });
+  document.title = `tripflow — ${init.workspace.split(/[\\/]/).at(-1)}`;
+  if (init.open && !init.configs.includes(init.open)) state.configs.push(init.open);  // deeper than listed
+  const first = init.open || (init.configs.includes("tripflow.cfg") ? "tripflow.cfg" : init.configs[0]);
+  try { await open(first || ""); } catch (error) { await open(""); throw error; }
+  if (init.job) await follow();
+})();
+</script>
+</body>
+</html>
