@@ -139,15 +139,17 @@ there rather than parsing it as inline text.
 
 ### Settings of your computer
 
-The OSRM server (`routing.osrm_url`, `osrm_timeout`, `points_per_100km`) and
+The OSRM servers (`routing.osrm_url` for driving, `osrm_url_walking`,
+`osrm_url_cycling`), `osrm_timeout`, `points_per_100km` and
 the geocoding options (`geocoding.user_agent`, `lang`) can be set once, in a
 user settings file whose location `tripflow --help` shows (or in the web
 interface, behind ⚙). Their types and defaults are in
 [`tripflow/settings.ini`](tripflow/settings.ini), those of trip configs in
 `trips.ini`. A trip config or a flag still overrides them.
 
-`routing.mode` is `driving`, `walking`, `cycling` or `flight`. The public OSRM
-server only routes cars: walking and cycling need another `osrm_url`.
+Each trip has a `mode`: `driving`, `walking`, `cycling` or `flight`. Trips that
+don't say take `routing.mode`, a setting of your computer (`flight` by default). Walking and cycling
+use the public servers of [FOSSGIS](https://routing.openstreetmap.de).
 
 ### Themes
 

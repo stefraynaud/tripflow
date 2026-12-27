@@ -97,7 +97,7 @@ def build_route(steps: list[Step], mode: str, osrm_url: str, points_per_100km: i
     logger.info("building route: %d stops, mode=%s", len(steps), mode)
     if mode in ("walking", "cycling") and "router.project-osrm.org" in osrm_url:
         logger.warning("the public OSRM server only routes cars: this %s route is a driving one "
-                       "(set routing.osrm_url to a server that supports it)", mode)
+                       "(set routing.osrm_url_%s to a server that supports it)", mode, mode)
     all_lon: list[float] = [steps[0].lon]
     all_lat: list[float] = [steps[0].lat]
     waypoint_idx = [0]

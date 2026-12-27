@@ -38,6 +38,11 @@ DRAFT_DPI = 60
 DRAFT_FPS = 10
 
 
+def osrm_server(settings, mode: str) -> str:
+    """The server that routes this way of travelling."""
+    return {"walking": settings.osrm_url_walking, "cycling": settings.osrm_url_cycling}.get(mode, settings.osrm_url)
+
+
 def render_trip(settings, output_template: str, trips: dict[str, Trip], active_name: str, *,
                 config_path: Path | None = None, geocode_cache: Path | None = None,
                 snapshot: bool = False, dry_run: bool = False, keep_output_suffix: bool = False,
@@ -95,7 +100,8 @@ def render_trip(settings, output_template: str, trips: dict[str, Trip], active_n
     arc_height = settings.arc_height if settings.projection == "mercator" else 0.0
 
     def route_of(trip: Trip, steps: list[Step]):
-        return build_route(steps, trip.mode or settings.mode, settings.osrm_url,
+        return build_route(steps, trip.mode or settings.mode,
+                           osrm_server(settings, trip.mode or settings.mode),
                            settings.points_per_100km,
                            arc_height, settings.osrm_timeout)
 

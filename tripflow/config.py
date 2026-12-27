@@ -173,6 +173,8 @@ def load_config(source: Path | Mapping | None) -> ConfigObj:
         cfg = ConfigObj(infile, configspec=_full_spec(), encoding="utf-8", file_error=True)
     except (OSError, ConfigObjError) as exc:
         raise SystemExit(f"could not read config file {path}: {exc}") from None
+    if "profile" in cfg.get("routing", {}):
+        cfg["routing"].setdefault("mode", "road")  # old files: a profile alone meant by road
     for section, values in read_user_settings().items():
         cfg.setdefault(section, {})
         for key, value in values.items():
@@ -258,20 +260,23 @@ def describe_configspec() -> dict:
     trip = described["sections"]["trips"]["sections"]["__many__"]["fields"]
     for fields in (routing, trip):
         del fields["profile"]
-        fields["mode"]["args"].remove("road")
-    routing["mode"]["default"] = "driving"
+    trip["mode"]["args"].remove("road")
     # the settings of the computer, marked as such and added to their sections
     for name, section in describe(_read_spec(SETTINGS_SPEC_PATH))["sections"].items():
         target = described["sections"].setdefault(name, {"fields": {}, "sections": {}, "help": section["help"]})
         for key, field in section["fields"].items():
             target["fields"][key] = {**field, "user": True}
+    described["sections"]["routing"]["fields"]["mode"]["args"].remove("road")
     return described
 
 
 def apply_cli_overrides(cfg: ConfigObj, args) -> None:
     profile = getattr(args, "profile", None)
-    if profile and not getattr(args, "mode", None) and cfg["routing"]["mode"] != "flight":
+    if profile and not getattr(args, "mode", None):
         cfg["routing"]["mode"] = profile
+    if getattr(args, "osrm_url", None):  # asked for: used whatever the mode
+        for mode in ("walking", "cycling"):
+            cfg["routing"][f"osrm_url_{mode}"] = args.osrm_url
     for dest, path in CLI_TO_CONFIG.items():
         value = getattr(args, dest, None)
         if value is None:

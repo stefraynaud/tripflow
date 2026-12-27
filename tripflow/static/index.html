@@ -193,7 +193,7 @@ async function api(path, body) {
 }
 
 // `open` remembers which trips and themes are unfolded, as "section/name"
-const state = { spec: null, configs: [], values: {}, loaded: "", tab: "trips", dirty: false, open: new Set(), quit: false };
+const state = { defaultMode: "", spec: null, configs: [], values: {}, loaded: "", tab: "trips", dirty: false, open: new Set(), quit: false };
 const NEW_NAME = "tripflow.cfg";  // what an unsaved config is run as
 // selects whose choices are the names of user-editable subsections
 const CHOICES = { "appearance.theme": "themes", "trips.active": "trips" };
@@ -262,7 +262,8 @@ function field(path, key, spec, store = config) {
   if (spec.type === "option" || spec.type === "boolean" || collection) {
     const choices = spec.type === "boolean" ? [[true, "on"], [false, "off"]]
       : (collection ? entryNames(collection) : spec.args).map((v) => [v, v]);
-    const unset = path.join(".") === "trips.active" ? "all trips" : `default (${shown(spec.default)})`;
+    const unset = path.join(".") === "trips.active" ? "all trips"
+      : `default (${path[0] === "trips" && key === "mode" ? state.defaultMode : shown(spec.default)})`;
     const select = el("select", { id }, el("option", { value: "", textContent: unset }));
     for (const [v, text] of choices) select.append(el("option", { value: String(v), textContent: text }));
     if (value !== undefined && !choices.some(([v]) => v === value))
@@ -517,7 +518,8 @@ function collectionCards(section, spec) {
 function render() {
   const { sections } = state.spec;
   // trips first: it is what gets edited most
-  const tabs = Object.keys(sections).filter((name) => hasContent([name], sections[name]))
+  // what little [routing] holds for a config is shown under Appearance
+  const tabs = Object.keys(sections).filter((name) => name !== "routing" && hasContent([name], sections[name]))
     .sort((a, b) => (b === "trips") - (a === "trips"));
   if (!tabs.includes(state.tab)) state.tab = "trips";
   $("tabs").replaceChildren(...tabs.map((name) => {
@@ -528,7 +530,8 @@ function render() {
   }));
   const spec = sections[state.tab];
   $("form").replaceChildren(...("__many__" in spec.sections
-    ? collectionCards(state.tab, spec) : sectionCards([state.tab], state.tab, spec)));
+    ? collectionCards(state.tab, spec) : sectionCards([state.tab], state.tab, spec)),
+    ...(state.tab === "appearance" ? sectionCards(["routing"], "routing", sections.routing) : []));
 }
 
 async function openSettings() {
@@ -544,6 +547,8 @@ async function openSettings() {
     if ($("settings").returnValue !== "save") return;
     const kept = Object.entries(values).filter(([, section]) => Object.keys(section).length);
     await api("/api/settings", { values: Object.fromEntries(kept) });
+    await readDefaultMode();
+    render();
     status("settings saved");
   });
   $("settings").showModal();
@@ -557,8 +562,24 @@ function fillPicker() {
   $("picker").value = state.loaded;
 }
 
+// The mode is set trip by trip here: a mode for the whole file is handed to the
+// trips that don't have their own (and written that way on the next save).
+function moveModeToTrips(values) {
+  const mode = values.routing?.mode;
+  const trips = Object.values(values.trips || {}).filter(isSection);
+  if (!mode || !trips.length) return;
+  for (const trip of trips) trip.mode ??= mode;
+  delete values.routing.mode;
+}
+
+async function readDefaultMode() {
+  const { values } = await api("/api/settings");
+  state.defaultMode = values.routing?.mode ?? state.spec.sections.routing.fields.mode.default;
+}
+
 async function open(name) {
   const values = name ? (await api(`/api/config?name=${encodeURIComponent(name)}`)).values : {};
+  moveModeToTrips(values);
   Object.assign(state, { values, loaded: name, dirty: false, open: new Set() });
   // a single trip has nothing to choose from: show it unfolded
   const trips = Object.keys(values.trips || {}).filter((n) => isSection(values.trips[n]));
@@ -570,6 +591,8 @@ async function open(name) {
 
 async function save(name = state.loaded) {
   if (!name) return askName();
+  // nothing edited: leave the file exactly as its author wrote it
+  if (!state.dirty && name === state.loaded) return status("saved");
   if (name !== state.loaded && state.configs.includes(name) && !confirm(`Overwrite ${name}?`)) return;
   const { configs } = await api("/api/config", { name, values: pruned() });
   Object.assign(state, { configs, loaded: name, dirty: false });
@@ -712,6 +735,7 @@ guard(async () => {
   document.title = `tripflow — ${init.workspace.split(/[\\/]/).at(-1)}`;
   if (init.open && !init.configs.includes(init.open)) state.configs.push(init.open);  // deeper than listed
   const first = init.open || (init.configs.includes("tripflow.cfg") ? "tripflow.cfg" : init.configs[0]);
+  await readDefaultMode();
   try { await open(first || ""); } catch (error) { await open(""); throw error; }
   if (init.job) {  // reloaded during or after a run
     setRunning(true);
