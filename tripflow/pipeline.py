@@ -86,7 +86,6 @@ def render_trip(settings, output_template: str, trips: dict[str, Trip], active_n
     active_steps = locate(active_trip, cache_override=geocode_cache)
     context_steps = [locate(t) for t in context_trips] if settings.show_context else []
 
-    # decided from the stops, before routing: off Mercator, flights aren't bowed
     stops = [s for steps in (active_steps, *context_steps) for s in steps]
     lon, lat = [s.lon for s in stops], [s.lat for s in stops]
     zooming = settings.zoom_to_trip and not snapshot and bool(context_steps)
@@ -97,13 +96,12 @@ def render_trip(settings, output_template: str, trips: dict[str, Trip], active_n
         settings.projection = choose_projection(requested, [s.lon for s in active_steps],
                                                 [s.lat for s in active_steps], animated=True)
     logger.info("map projection: %s", settings.projection)
-    arc_height = settings.arc_height if settings.projection == "mercator" else 0.0
 
     def route_of(trip: Trip, steps: list[Step]):
         return build_route(steps, trip.mode or settings.mode,
                            osrm_server(settings, trip.mode or settings.mode),
                            settings.points_per_100km,
-                           arc_height, settings.osrm_timeout)
+                           settings.arc_height, settings.osrm_timeout)
 
     active_route = route_of(active_trip, active_steps)
     schedule = None
