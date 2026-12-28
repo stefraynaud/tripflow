@@ -27,6 +27,7 @@ import multiprocessing
 import os
 import queue
 import re
+import sys
 import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -133,6 +134,11 @@ class App(ThreadingHTTPServer):
         if self.job is None:
             return set()
         return {e["path"] for e in self.job.events if e["type"] == "output"}
+
+    def handle_error(self, request, client_address):
+        # browsers drop connections as they please, video downloads especially
+        if not isinstance(sys.exc_info()[1], ConnectionError):
+            super().handle_error(request, client_address)
 
 
 class Handler(BaseHTTPRequestHandler):
