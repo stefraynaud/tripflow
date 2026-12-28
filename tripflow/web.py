@@ -126,6 +126,27 @@ class App(ThreadingHTTPServer):
             raise SystemExit(f"config name must be a .cfg file inside {self.workspace}")
         return path
 
+    def browse(self, folder: str | None) -> dict:
+        """What a folder holds, for the page to pick a config anywhere on disk."""
+        path = Path(os.path.abspath(Path(folder).expanduser())) if folder else self.workspace
+        if not path.is_dir():
+            raise SystemExit(f"{path} is not a folder")
+        entries = sorted((p for p in path.iterdir() if not p.name.startswith(".")),
+                         key=lambda p: p.name.lower())
+        return {"folder": str(path), "parent": str(path.parent) if path.parent != path else None,
+                "folders": [{"name": p.name, "path": str(p)} for p in entries if p.is_dir()],
+                "configs": [p.name for p in entries if p.suffix == ".cfg" and p.is_file()]}
+
+    def open_config(self, folder: str, name: str) -> None:
+        """Move to the folder of a config, where its relative paths start."""
+        if self.job and self.job.poll():
+            raise SystemExit("wait for the run to finish, or cancel it, before changing folder")
+        path = Path(folder).resolve()
+        if Path(name).name != name or not name.endswith(".cfg") or not (path / name).is_file():
+            raise SystemExit(f"no such config file: {path / name}")
+        os.chdir(path)
+        self.workspace, self.initial_config, self.job = path, name, None
+
     def configs(self) -> list[str]:
         found = [*self.workspace.glob("*.cfg"), *self.workspace.glob("*/*.cfg")]
         return sorted(p.relative_to(self.workspace).as_posix() for p in found)
@@ -199,6 +220,8 @@ class Handler(BaseHTTPRequestHandler):
                 return {"spec": describe_configspec(), "configs": app.configs(),
                         "workspace": str(app.workspace), "job": app.job and app.job.id,
                         "open": app.initial_config}
+            if url.path == "/api/browse":
+                return app.browse(query.get("folder"))
             if url.path == "/api/config":
                 return {"values": read_config_values(app.config_path(query["name"]))}
             if url.path == "/api/settings":
@@ -220,6 +243,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/config":
                 write_config(body["values"], app.config_path(body["name"]))
                 return {"configs": app.configs()}
+            if path == "/api/open":
+                app.open_config(body["folder"], body["name"])
+                return {"configs": app.configs(), "workspace": str(app.workspace)}
             if path == "/api/settings":
                 write_user_settings(body["values"])
                 return {}

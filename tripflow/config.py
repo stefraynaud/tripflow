@@ -338,19 +338,6 @@ def parse_stops(text: str) -> list[Step]:
     return steps
 
 
-def _is_stops_file(value: str) -> bool:
-    """Inline multi-line stops are never valid single-line paths, and an
-    implausibly long candidate can make Path.exists() raise instead of
-    just returning False -- guard against both before hitting the
-    filesystem."""
-    if not value or "\n" in value:
-        return False
-    try:
-        return Path(value).exists()
-    except OSError:
-        return False
-
-
 def collect_trips(cfg: ConfigObj) -> dict[str, Trip]:
     trips: dict[str, Trip] = {}
     trips_section = cfg["trips"]
@@ -359,21 +346,14 @@ def collect_trips(cfg: ConfigObj) -> dict[str, Trip]:
         inherited = cfg["routing"]["profile"]
     for name in trips_section.sections:
         sub = trips_section[name]
-        stops_value = sub["stops"] or ""
-        if _is_stops_file(stops_value):
-            trips[name] = Trip(
-                name=name,
-                file=stops_value,
-                address_col=sub["address_col"],
-                label_col=sub["label_col"],
-                mode=travel_mode(sub["mode"], sub["profile"], inherited),
-                color=sub["color"],
-            )
-            continue
-        stops = parse_stops(stops_value)
+        value = (sub["stops"] or "").strip()
+        stops = parse_stops(value)
         if len(stops) < 2:
+            if "\n" not in value and value.lower().endswith((".csv", ".tsv")):
+                raise SystemExit(f"[trips][[{name}]] stops: CSV/TSV files are no longer supported; "
+                                 f"list the stops of {value} here, one `address = label` per line")
             raise SystemExit(f"[trips][[{name}]] stops: needs at least 2 stops (one per line), "
-                              f"found {len(stops)}, or a path to an existing CSV/TSV file")
+                             f"found {len(stops)}")
         trips[name] = Trip(
             name=name,
             stops=stops,

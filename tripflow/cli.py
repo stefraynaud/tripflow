@@ -27,8 +27,6 @@ from .pipeline import run
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_CONFIG_NAME = "tripflow.cfg"
-
 
 class _ConsoleFormatter(logging.Formatter):
     """DEBUG gets a [logger.name] tag (to see which stage a message came
@@ -73,33 +71,24 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         prog="tripflow",
         epilog=f"Settings of this computer (OSRM server, geocoding language...) are read from "
                f"{user_settings_path()}; a config file or a flag overrides them.",
-        description="Render an animated map of a trip through a series of addresses. "
-                     f"Settings come from a config file (see --config / --init-config; "
-                     f"./{DEFAULT_CONFIG_NAME} is used automatically if present and --config "
-                     "is omitted), with any command-line flag below overriding it for this run.",
+        description="Render an animated map of the trips of a config file, any command-line flag "
+                    "below overriding the file for this run.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
-    p.add_argument("input", nargs="?", default=None, metavar="INPUT",
-                    help="either a CSV/TSV file with the ordered list of stops for a quick one-off run "
-                         "(animated; any trips from --config are drawn as background context), or -- if "
-                         "it doesn't exist as a file -- the name of a [trips] subsection to animate from "
-                         "--config (same as passing --trip NAME). Omit to use trips.active from --config.")
+    p.add_argument("config", nargs="?", type=Path, default=None, metavar="CONFIG",
+                   help="the .cfg file (configobj/INI syntax) describing the trips; required, except with "
+                        "--web, where it may also be a folder, or be left out to choose in the page")
     p.add_argument("-o", "--output", dest="output", default=None,
                     help="output video/gif path (.mp4, .mov, .gif) [config: general.output]. "
                          "May contain {trip} (the active trip's name) and/or {trip_index} (its 1-based "
                          "position among the configured trips, e.g. {trip_index:02d}), "
                          "e.g. -o 'out_{trip}.mp4'. Required when rendering every trip (no --trip and "
                          "more than one configured), so each gets its own file.")
-    p.add_argument("-c", "--config", type=Path, default=None, metavar="CFG",
-                    help="configobj config file to load settings from (.cfg, configobj/INI syntax); "
-                         "the types and defaults for every key live in the package's trips.ini. "
-                         f"Defaults to ./{DEFAULT_CONFIG_NAME} if that file exists and neither this nor "
-                         "a positional CSV is given")
     p.add_argument("--init-config", type=Path, default=None, metavar="PATH",
                     help="write a starter .cfg file to PATH (all sections, commented) and exit")
     p.add_argument("--trip", dest="trip", default=None, metavar="NAME",
-                    help="name of the [trips] subsection to animate [config: trips.active] "
-                         "(can also be given positionally as INPUT)")
+                    help="name of the [trips] subsection to animate [config: trips.active]; "
+                         "every trip if neither is set")
     p.add_argument("--dry-run", action="store_true", help="geocode + build routes, print a summary, skip rendering")
     p.add_argument("--snapshot", action="store_true",
                     help="save a single static image of the whole route instead of an animation "
@@ -113,21 +102,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
     g = p.add_argument_group("web interface")
     g.add_argument("--web", action="store_true",
-                    help="edit and run configs in the browser, instead of rendering. INPUT is then the folder "
-                         "of the .cfg files (default: the folder of --config, else the current one)")
+                    help="edit and run configs in the browser, instead of rendering")
     g.add_argument("--port", type=int, default=None,
                     help="with --web: local port, 0 for any free one (8765 if omitted)")
     g.add_argument("--no-browser", action="store_true", help="with --web: don't open the browser")
 
-    g = p.add_argument_group("quick one-off trip (used with a positional input file)")
-    g.add_argument("--address-col", default=None, help="column holding the address/place to geocode")
-    g.add_argument("--label-col", default=None, help="column holding the (optional) label to display")
-    g.add_argument("--geocode-cache", type=Path, default=None,
-                    help="JSON cache of address->coordinates (default: <input>.geocache.json)")
-
     g = p.add_argument_group("geocoding [config: geocoding]")
     g.add_argument("--user-agent", dest="user_agent", default=None, help="Nominatim user-agent string")
     g.add_argument("--lang", dest="lang", default=None, help="preferred language for geocoding results")
+    g.add_argument("--geocode-cache", type=Path, default=None,
+                   help="JSON cache of address->coordinates (default: one per trip, next to CONFIG)")
 
     g = p.add_argument_group("routing [config: routing] (applies to any trip that doesn't set its own)")
     g.add_argument("--mode", dest="mode", choices=["driving", "walking", "cycling", "flight", "road"], default=None,
@@ -217,13 +201,16 @@ def start_web(args: argparse.Namespace) -> None:
     # everything else is set in the page: refuse it rather than silently ignore it
     defaults = vars(parse_args([]))
     ignored = [name for name, value in vars(args).items()
-               if value != defaults[name] and name not in ("web", "input", "config", "port", "no_browser")]
+               if value != defaults[name] and name not in ("web", "config", "port", "no_browser")]
     if ignored:
         flags = ", ".join("--" + name.replace("_", "-") for name in ignored)
         raise SystemExit(f"--web can't be combined with {flags}: these are set in the web page")
     from .web import DEFAULT_PORT, serve
 
-    serve(folder=Path(args.input) if args.input else None, config=args.config,
+    # anything but a .cfg file is meant as the folder to work in
+    path = args.config
+    folder = path if path and (path.is_dir() or path.suffix != ".cfg") else None
+    serve(folder=folder, config=None if folder else args.config,
           port=DEFAULT_PORT if args.port is None else args.port, open_browser=not args.no_browser)
 
 
@@ -242,23 +229,14 @@ def main(argv: list[str] | None = None) -> None:
     if args.port is not None or args.no_browser:
         raise SystemExit("--port and --no-browser only apply with --web")
 
-    if args.input is not None and not Path(args.input).exists():
-        if args.trip is not None and args.trip != args.input:
-            raise SystemExit(f"can't give both a trip name positionally ({args.input!r}) and --trip {args.trip!r}")
-        args.trip = args.input
-        args.input = None
-
-    if args.config is None and Path(DEFAULT_CONFIG_NAME).exists():
-        args.config = Path(DEFAULT_CONFIG_NAME)
-        logger.warning("no --config given, using ./%s", DEFAULT_CONFIG_NAME)
+    if args.config is None:
+        raise SystemExit("which config file? usage: tripflow CONFIG (or tripflow --web to choose in the browser)")
 
     cfg = load_config(args.config)
     apply_cli_overrides(cfg, args)
 
-    outputs = run(cfg, input_file=args.input, address_col=args.address_col or "address",
-                  label_col=args.label_col or "label", config_path=args.config,
-                  geocode_cache=args.geocode_cache, snapshot=args.snapshot, dry_run=args.dry_run,
-                  keep_output_suffix=args.output is not None, draft=args.draft)
+    outputs = run(cfg, config_path=args.config, geocode_cache=args.geocode_cache, snapshot=args.snapshot,
+                  dry_run=args.dry_run, keep_output_suffix=args.output is not None, draft=args.draft)
     for output in outputs:
         if output is not None:
             print(f"wrote {output}")

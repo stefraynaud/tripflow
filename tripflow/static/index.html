@@ -67,7 +67,11 @@
   .swatch { width: 11px; height: 11px; border-radius: 3px; border: 1px solid var(--line); }
   dialog { background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 12px; }
   dialog::backdrop { background: #0006; }
-  #settings { width: min(560px, 94vw); }
+  #settings, #browser { width: min(560px, 94vw); }
+  #folder { width: 100%; }
+  #entries { list-style: none; margin: 10px 0 0; padding: 0; height: min(320px, 50vh); overflow: auto; }
+  #entries button { width: 100%; text-align: left; border: 0; background: none; }
+  #entries button:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
   #settings h2 { font-size: 14px; margin: 0 0 10px; }
   #settings-form h2 { margin-top: 16px; text-transform: capitalize; }
   dialog label { display: block; margin-bottom: 6px; color: var(--muted); }
@@ -113,6 +117,7 @@
 <header>
   <h1>trip<span>flow</span></h1>
   <select id="picker" aria-label="Open a config file"></select>
+  <button id="browse" title="Open a config file from anywhere on this computer">Open…</button>
   <button id="save">Save</button>
   <button id="save-as">Save as…</button>
   <button id="gear" title="Settings of this computer, for every config" aria-label="Settings">⚙</button>
@@ -157,6 +162,14 @@
       <button value="cancel" formnovalidate>Cancel</button>
       <button value="save" class="primary">Save settings</button>
     </menu>
+  </form>
+</dialog>
+<dialog id="browser">
+  <form method="dialog">
+    <label for="folder">Folder</label>
+    <input id="folder" spellcheck="false" autocomplete="off">
+    <ul id="entries"></ul>
+    <menu><button value="cancel">Cancel</button></menu>
   </form>
 </dialog>
 <dialog id="naming">
@@ -307,7 +320,7 @@ function field(path, key, spec, store = config) {
 }
 
 // Stops as a table, one row each, stored as the core reads them: a line per
-// stop, "address = label". A lone address may also be the path of a CSV/TSV file.
+// stop, "address = label".
 function stopsTable(id, value, set) {
   const lines = (text) => text.split("\n").map((l) => l.trim()).filter(Boolean);
   const parse = (line) => {
@@ -368,7 +381,7 @@ function stopsTable(id, value, set) {
       ...rows.flatMap((_, i) => [
         el("span", { className: "number" }, String(i + 1)),
         input(i, 0, "Address", i ? { placeholder: "Address" }
-          : { id, placeholder: "Address, or a CSV/TSV file" }),
+          : { id, placeholder: "Address" }),
         input(i, 1, "Label", { placeholder: "Label" }),
         el("span", { className: "tools" },
           tool("↑", "Move up", i === 0, move(i, i - 1)),
@@ -434,7 +447,7 @@ function describe(section, name) {
   const lines = String(entry.stops ?? "").split("\n").map((l) => l.trim()).filter(Boolean);
   const place = (line) => line.split("=")[1]?.trim() || line.split("=")[0].split(",")[0].trim();
   const about = lines.length > 1 ? `${lines.length} stops · ${place(lines[0])} → ${place(lines.at(-1))}`
-    : lines.length ? `stops from ${lines[0]}` : "no stops yet";
+    : lines.length ? "1 stop" : "no stops yet";
   const theme = state.values.appearance?.theme ?? state.spec.sections.appearance.fields.theme.default;
   return { about: entry.mode ? `${about} · ${entry.mode}` : about, color: entry.color ?? trailColor(theme),
            active: state.values.trips?.active === name };
@@ -553,6 +566,33 @@ async function openSettings() {
   });
   $("settings").showModal();
 }
+
+async function browse(folder) {
+  const found = await api(`/api/browse${folder ? `?folder=${encodeURIComponent(folder)}` : ""}`);
+  const entry = (text, action) => {
+    const button = el("button", { type: "button", textContent: text });
+    button.onclick = guard(action);
+    return el("li", {}, button);
+  };
+  $("folder").value = found.folder;
+  $("entries").replaceChildren(
+    ...(found.parent ? [entry("↑ parent folder", () => browse(found.parent))] : []),
+    ...found.configs.map((name) => entry(`📄 ${name}`, () => openFrom(found.folder, name))),
+    ...found.folders.map((sub) => entry(`📁 ${sub.name}`, () => browse(sub.path))));
+}
+
+async function openFrom(folder, name) {
+  if (state.dirty && !confirm("Discard unsaved changes?")) return;
+  const { configs, workspace } = await api("/api/open", { folder, name });
+  $("browser").close();
+  state.configs = configs;
+  setTitle(workspace);
+  $("outputs").replaceChildren();
+  $("log").replaceChildren();
+  await open(name);
+}
+
+const setTitle = (workspace) => { document.title = `tripflow — ${workspace.split(/[\\/]/).at(-1)}`; };
 
 function fillPicker() {
   const fresh = state.loaded ? "New config…" : "New config (not saved)";
@@ -696,6 +736,13 @@ const guard = (action) => async (...args) => {
 
 $("save").onclick = guard(() => save());
 $("save-as").onclick = askName;
+$("browse").onclick = guard(async () => {
+  await browse();
+  $("browser").showModal();
+});
+$("folder").onkeydown = (e) => {
+  if (e.key === "Enter") { e.preventDefault(); guard(() => browse($("folder").value))(); }
+};
 $("gear").onclick = guard(openSettings);
 $("settings").onkeydown = (e) => {
   if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); $("settings").close("save"); }
@@ -732,7 +779,7 @@ addEventListener("beforeunload", (e) => { if (state.dirty) e.preventDefault(); }
 guard(async () => {
   const init = await api("/api/init");
   Object.assign(state, { spec: init.spec, configs: init.configs });
-  document.title = `tripflow — ${init.workspace.split(/[\\/]/).at(-1)}`;
+  setTitle(init.workspace);
   if (init.open && !init.configs.includes(init.open)) state.configs.push(init.open);  // deeper than listed
   const first = init.open || (init.configs.includes("tripflow.cfg") ? "tripflow.cfg" : init.configs[0]);
   await readDefaultMode();

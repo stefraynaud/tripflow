@@ -25,7 +25,7 @@ from pathlib import Path
 from configobj import ConfigObj
 
 from .config import build_settings, collect_trips
-from .geocode import default_cache_path, geocode_steps, inline_cache_path, load_steps
+from .geocode import geocode_steps, trip_cache_path
 from .globe import make_globe_animation
 from .model import Step, Trip
 from .render import AUTO_AZIMUTHAL_DEG, choose_projection, make_animation, make_snapshot, spherical_center
@@ -74,14 +74,9 @@ def render_trip(settings, output_template: str, trips: dict[str, Trip], active_n
         settings.theme_colors = {**settings.theme_colors, "trail": active_trip.color, "point": active_trip.color}
 
     def locate(trip: Trip, cache_override: Path | None = None) -> list[Step]:
-        if trip.stops is not None:
-            steps = trip.stops
-            cache = cache_override or inline_cache_path(config_path, trip.name)
-        else:
-            steps = load_steps(Path(trip.file), trip.address_col, trip.label_col)
-            cache = cache_override or default_cache_path(Path(trip.file))
-        geocode_steps(steps, settings.user_agent, settings.lang, cache)
-        return steps
+        cache = cache_override or trip_cache_path(config_path, trip.name)
+        geocode_steps(trip.stops, settings.user_agent, settings.lang, cache)
+        return trip.stops
 
     active_steps = locate(active_trip, cache_override=geocode_cache)
     context_steps = [locate(t) for t in context_trips] if settings.show_context else []
@@ -150,11 +145,10 @@ def render_trip(settings, output_template: str, trips: dict[str, Trip], active_n
     return Path(settings.output)
 
 
-def run(cfg: ConfigObj, *, input_file: str | None = None, address_col: str = "address",
-        label_col: str = "label", started: Callable[[str, int, int], None] | None = None,
+def run(cfg: ConfigObj, *, started: Callable[[str, int, int], None] | None = None,
         **options) -> Iterator[Path | None]:
     """Render what a validated config asks for: trips.active, else every
-    configured trip, or the CSV/TSV `input_file` with those trips as context.
+    configured trip.
 
     Lazily yields render_trip's result for each rendered trip, after calling
     started(name, position, number_of_trips); `options` are render_trip's
@@ -165,23 +159,15 @@ def run(cfg: ConfigObj, *, input_file: str | None = None, address_col: str = "ad
     trips: dict[str, Trip] = collect_trips(cfg)
     active_name = cfg["trips"]["active"]
 
-    if input_file is not None:
-        for t in trips.values():
-            t.active = False
-        trips["cli"] = Trip(name="cli", file=input_file, address_col=address_col,
-                            label_col=label_col, active=True)
-        run_names = ["cli"]
+    if not trips:
+        raise SystemExit("no trip to render: the config has no [trips] sections")
+    if active_name is not None and active_name not in trips:
+        raise SystemExit(f"--trip {active_name!r} not found in config; available: {', '.join(trips)}")
+    if active_name is not None:
+        run_names = [active_name]
     else:
-        if not trips:
-            raise SystemExit("no trip to render: pass a CSV file, or use --config with [trips] sections")
-        if active_name is not None and active_name not in trips:
-            raise SystemExit(f"--trip {active_name!r} not found in config; available: {', '.join(trips)}")
-        if active_name is not None:
-            run_names = [active_name]
-        elif len(trips) == 1:
-            run_names = list(trips)
-        else:
-            run_names = list(trips)
+        run_names = list(trips)
+        if len(trips) > 1:
             if "{trip}" not in output_template and "{trip_index}" not in output_template:
                 raise SystemExit(
                     f"no --trip given and {len(trips)} trips are configured ({', '.join(trips)}); "
@@ -189,7 +175,7 @@ def run(cfg: ConfigObj, *, input_file: str | None = None, address_col: str = "ad
                     f"gets its own file (e.g. -o 'out_{{trip}}.mp4'), or pick one with --trip NAME"
                 )
             logger.warning("no --trip given, rendering all %d configured trips: %s",
-                            len(trips), ", ".join(trips))
+                           len(trips), ", ".join(trips))
 
     for position, name in enumerate(run_names, 1):
         if started:

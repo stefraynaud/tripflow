@@ -2,22 +2,21 @@
 
 Turn a list of addresses into an animated map of the trip between them — by road or by air.
 
-Give it an ordered list of stops (a CSV, or a config file with multiple named
-trips) and tripflow geocodes each address, builds a route between them
-(following real roads via [OSRM](https://project-osrm.org/), or a curved
-great-circle arc for long-haul "flight" legs), and renders an animated
-video/gif of a marker travelling along the route — with labels popping up at
-named stops, and any other configured trips shown as faded lines in the
-background for context.
+Give it a config file listing the stops of one or more named trips, and
+tripflow geocodes each address, builds a route between them (a great-circle
+arc for a flight, real roads via [OSRM](https://project-osrm.org/) otherwise)
+and renders an animated video/gif of a marker travelling along the route, with
+labels popping up at named stops and the other trips shown in the background.
 
 ## Features
 
-- **Two ways to run it**: a single CSV/TSV of stops for a quick one-off
-  animation, or a config file (configobj/INI syntax) defining one or more
-  named trips with full control over routing, timing, and appearance.
-- **Road or flight routing**: real road routing via an OSRM server (with a
-  graceful fallback to a curved line if a road route can't be found), or a
-  great-circle arc for trips that cross oceans/continents.
+- **One config file**: configobj/INI syntax, defining one or more named trips
+  with full control over routing, timing, and appearance.
+- **A mode per trip**: `flight` (the default, a great-circle arc bowed just
+  enough to tell a flight from its way back), `driving`, `walking` or
+  `cycling` (real roads, or a straight line if no route is found).
+- **Command line or web page**: `tripflow CONFIG` renders, `tripflow --web`
+  edits and renders in the browser.
 - **Long trips on a globe**: `appearance.projection = auto` (the default) keeps
   Mercator for regional trips and switches to an orthographic globe for long
   ones, turning to follow the traveller in animations (a still image of more
@@ -40,7 +39,7 @@ background for context.
   `--snapshot` to iterate quickly before committing to a full video/gif render.
 - **Geocoding cache**: addresses are geocoded once (via
   [Nominatim](https://nominatim.org/)) and cached to a JSON file next to your
-  input, so repeat runs and tweaks don't re-hit the network.
+  config, so repeat runs and tweaks don't re-hit the network.
 
 ## Installation
 
@@ -56,46 +55,31 @@ This installs the `tripflow` command.
 
 ## Quickstart
 
-The fastest way to try it — no config file needed — is a CSV/TSV with an
-`address` column (and an optional `label` column):
-
-```csv
-address,label
-"Boston, MA, USA",Boston
-"Hartford, CT, USA",Hartford
-"New York, NY, USA",New York
-```
-
 ```bash
-tripflow stops.csv --snapshot -o preview.png   # quick static look
-tripflow stops.csv                             # full animation -> tripflow.mp4
+tripflow --init-config mytrip.cfg            # writes a fully-commented starter config
+tripflow mytrip.cfg --snapshot -o preview.png   # quick static look
+tripflow mytrip.cfg                          # full animation
 ```
 
-For anything beyond a single quick trip — multiple named trips, a custom
-theme, routing/timing tweaks — use a config file:
-
-```bash
-tripflow --init-config mytrip.cfg   # writes a fully-commented starter config
-tripflow --config mytrip.cfg
-```
-
-If a `tripflow.cfg` file exists in the current directory, it's picked up
-automatically — `tripflow` on its own is then enough to render it.
+`CONFIG` is the only required argument. `--trip NAME` picks one trip, `-o`
+sets the output file, `--dry-run` only prints a summary.
 
 ## Web interface
 
 ```bash
 tripflow --web                        # the .cfg files of the current folder
 tripflow --web FOLDER
-tripflow --web -c FOLDER/trips.cfg    # opens that file first
+tripflow --web FOLDER/trips.cfg       # opens that file first
 ```
 
 Opens a local page (127.0.0.1 only) to edit the `.cfg` files, check them, and
-render snapshots or animations. `--port` and `--no-browser` adjust how it
+render snapshots or animations. **Open…** picks a config anywhere on the disk;
+stops are edited in a table (address and label), where a list can be pasted,
+and ⚙ holds the settings of your computer. `--port` and `--no-browser` adjust how it
 starts; the Quit button (or Ctrl+C) stops it. The forms are generated from
 [`tripflow/trips.ini`](tripflow/trips.ini), so types, choices and
 defaults always match the command line. Relative paths in a config start at
-`FOLDER`, or at the folder of `--config`.
+the folder of the config being edited.
 
 ## Configuration
 
@@ -114,42 +98,41 @@ overrides both for that run. A minimal config with two trips:
 
 [trips]
     [[Boston Loop]]
+        mode = driving
         stops = """
             Boston, MA, USA = Boston
             Providence, RI, USA = Providence
             """
 
     [[Coastal Run]]
+        mode = driving
         stops = """
             Portland, ME, USA = Portland
             Portsmouth, NH, USA = Portsmouth
             """
 ```
 
-Since neither trip is marked `active`, running `tripflow --config this.cfg`
+Since neither trip is marked `active`, running `tripflow this.cfg`
 renders both in turn (`out_Boston Loop.mp4`, `out_Coastal Run.mp4`), each
 shown against the other as background context. Pick one instead with
 `--trip NAME` (or set `active = NAME` under `[trips]`).
 
-`stops` is plain text, one stop per line, so the same address can appear
-more than once (e.g. a round trip back to the start). It can also be a path
-to a CSV/TSV file instead (same `address`/`label` columns as the quick
-one-off mode) -- if the value is an existing file, tripflow loads stops from
-there rather than parsing it as inline text.
+`stops` is plain text, one `address = label` per line (the label is optional),
+so the same address can appear more than once (e.g. a round trip back to the
+start).
 
 ### Settings of your computer
 
-The OSRM servers (`routing.osrm_url` for driving, `osrm_url_walking`,
-`osrm_url_cycling`), `osrm_timeout`, `points_per_100km` and
-the geocoding options (`geocoding.user_agent`, `lang`) can be set once, in a
-user settings file whose location `tripflow --help` shows (or in the web
+The default mode (`routing.mode`), the OSRM servers (`routing.osrm_url` for
+driving, `osrm_url_walking`, `osrm_url_cycling`), `osrm_timeout`,
+`points_per_100km` and the geocoding options (`geocoding.user_agent`, `lang`)
+can be set once, in a user settings file whose location `tripflow --help` shows (or in the web
 interface, behind ⚙). Their types and defaults are in
 [`tripflow/settings.ini`](tripflow/settings.ini), those of trip configs in
 `trips.ini`. A trip config or a flag still overrides them.
 
-Each trip has a `mode`: `driving`, `walking`, `cycling` or `flight`. Trips that
-don't say take `routing.mode`, a setting of your computer (`flight` by default). Walking and cycling
-use the public servers of [FOSSGIS](https://routing.openstreetmap.de).
+By default, driving routes come from the public OSRM server, walking and
+cycling ones from the servers of [FOSSGIS](https://routing.openstreetmap.de).
 
 ### Themes
 
