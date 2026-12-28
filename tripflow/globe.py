@@ -26,7 +26,7 @@ import numpy as np
 
 from .model import Route, Step
 from .render import (add_progress_text, add_title, draw_trail_shadow, format_progress,
-                     label_text_for, save_animation, spherical_center)
+                     label_text_for, make_tiler, save_animation, spherical_center)
 
 logger = logging.getLogger(__name__)
 
@@ -70,9 +70,7 @@ def fitting_half_height(looks, lon, lat, aspect: float, padding: float) -> float
 
 def tile_texture(source: str, zoom: int) -> np.ndarray:
     """The whole world as one Web Mercator image."""
-    from cartopy.io.img_tiles import GoogleTiles, OSM
-
-    tiler = OSM() if source == "osm" else GoogleTiles(style="satellite")
+    tiler = make_tiler(source)
     n = 2 ** zoom
     world = np.zeros((256 * n, 256 * n, 3), dtype=np.uint8)
     logger.info("fetching %d basemap tiles (zoom %d)", n * n, zoom)

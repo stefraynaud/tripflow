@@ -33,6 +33,7 @@ MERCATOR_MAX_LAT = 85.0511
 AUTO_GLOBE_DEG = 20.0
 AUTO_AZIMUTHAL_DEG = 80.0
 # tile water colors, to fill the caps the tiles don't cover
+TILE_RETRY_DELAYS = (0.5, 2.0)  # seconds before the second and third attempts
 TILE_WATER = {"osm": "#aad3df", "satellite": "#2d4075"}
 
 
@@ -210,9 +211,29 @@ def save_animation(anim, fig, settings, n_frames: int, progress=None) -> None:
     plt.close(fig)
 
 
-def _tiler(source: str):
+def make_tiler(source: str):
+    """The cartopy tile source of "osm" or "satellite", trying again when the
+    network drops a tile."""
     from cartopy.io.img_tiles import GoogleTiles, OSM
-    return OSM() if source == "osm" else GoogleTiles(style="satellite")
+
+    tiler = OSM() if source == "osm" else GoogleTiles(style="satellite")
+    fetch = tiler.get_image
+
+    def get_image(tile):
+        for delay in TILE_RETRY_DELAYS:
+            try:
+                image, extent, origin = fetch(tile)
+            except OSError as exc:  # e.g. connection reset while reading
+                logger.warning("tile %s: %s, trying again", tile, exc)
+            else:
+                # cartopy's stand-in for a tile it couldn't download
+                if image.convert("RGB").getextrema() != ((250, 250),) * 3:
+                    return image, extent, origin
+            time.sleep(delay)
+        return fetch(tile)
+
+    tiler.get_image = get_image
+    return tiler
 
 
 def _detail_layer(ax, route: Route, view, settings, aspect: float):
@@ -220,7 +241,7 @@ def _detail_layer(ax, route: Route, view, settings, aspect: float):
     level was picked for the overview."""
     from shapely.geometry import box
 
-    tiler = _tiler(settings.tiles)
+    tiler = make_tiler(settings.tiles)
     zoom = settings.zoom
     if zoom is None:
         zoom = auto_zoom(compute_extent([route], settings.padding), settings.figsize[0] * settings.dpi / 3)
@@ -242,7 +263,7 @@ def _setup_map(route: Route, context: list[tuple[Route, str]], settings):
     extent = compute_extent(routes, settings.padding)
     fig_aspect = settings.figsize[0] / settings.figsize[1]
 
-    tiler = _tiler(settings.tiles) if settings.tiles else None
+    tiler = make_tiler(settings.tiles) if settings.tiles else None
 
     # use the tiles' own (web-Mercator-like) projection for the axes so tiles are
     # drawn native, with no resampling blur; fall back to a plain Mercator otherwise.
