@@ -20,6 +20,10 @@ dependencies = [
     "scipy",
 ]
 
+[project.optional-dependencies]
+desktop = ["pywebview", "imageio-ffmpeg"]
+package = ["tripflow[desktop]", "pyinstaller"]
+
 [project.scripts]
 tripflow = "tripflow.cli:main"
 

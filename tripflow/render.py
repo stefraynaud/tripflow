@@ -42,7 +42,13 @@ def resolve_ffmpeg() -> str | None:
     if exe:
         return exe
     candidate = Path(sys.prefix) / "bin" / "ffmpeg"
-    return str(candidate) if candidate.exists() else None
+    if candidate.exists():
+        return str(candidate)
+    try:  # the copy the desktop application carries
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except (ImportError, RuntimeError):
+        return None
 
 
 def compute_extent(routes: list[Route], padding_frac: float) -> tuple[float, float, float, float]:

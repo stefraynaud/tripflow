@@ -81,6 +81,29 @@ starts; the Quit button (or Ctrl+C) stops it. The forms are generated from
 defaults always match the command line. Relative paths in a config start at
 the folder of the config being edited.
 
+## Desktop application
+
+The same interface in a window of its own, without a terminal:
+
+```bash
+pip install -e ".[desktop]"
+python -m tripflow.desktop [FOLDER]
+```
+
+Without a folder, it works in `Documents/tripflow`, starting from the example
+config. To package it as an application that carries Python and ffmpeg:
+
+```bash
+pip install -e ".[package]"
+pyinstaller --noconfirm packaging/tripflow.spec
+```
+
+The result is in `dist/`: `tripflow.app` on macOS, a `tripflow` folder holding
+the executable on Windows. PyInstaller cannot cross-compile, so build each one
+on its own system. The application is not signed (other computers will warn
+before opening it), and the ffmpeg it carries has its own license terms, to
+respect if you distribute it.
+
 ## Configuration
 
 Config files use [configobj](https://configobj.readthedocs.io/) INI syntax.
