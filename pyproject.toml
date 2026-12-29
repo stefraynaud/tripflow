@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tripflow"
-version = "0.1.0"
+dynamic = ["version"]  # tripflow.__version__
 description = "Turn a list of addresses into an animated map of the trip between them -- by road or by air."
 requires-python = ">=3.10"
 license = "Apache-2.0"
@@ -26,6 +26,9 @@ package = ["tripflow[desktop]", "pyinstaller"]
 
 [project.scripts]
 tripflow = "tripflow.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "tripflow.__version__" }
 
 [tool.setuptools.packages.find]
 include = ["tripflow*"]

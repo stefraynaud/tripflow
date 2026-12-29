@@ -85,8 +85,8 @@ the folder of the config being edited.
 
 The same interface in a window of its own, without a terminal. Ready-made
 builds for macOS (Apple silicon) and Windows are attached to the
-[releases](https://github.com/stefraynaud/tripflow/releases); pushing a `v*`
-tag publishes a new one. To run it from the source:
+[releases](https://github.com/stefraynaud/tripflow/releases) (see
+[Releasing](#releasing)). To run it from the source:
 
 ```bash
 pip install -e ".[desktop]"
@@ -109,6 +109,22 @@ the executable on Windows. PyInstaller cannot cross-compile, so build each one
 on its own system. The application is not signed (other computers will warn
 before opening it), and the ffmpeg it carries has its own license terms, to
 respect if you distribute it.
+
+## Releasing
+
+Versions are `year.1.build`, such as `2026.1.1`.
+
+1. Describe the version in [`CHANGES.md`](CHANGES.md), under `## 2026.1.1`, and
+   commit it to `main`.
+2. Tag that commit and push the tag:
+
+   ```bash
+   git tag v2026.1.1
+   git push origin v2026.1.1
+   ```
+
+GitHub Actions then builds both applications and publishes the release, with
+that section as its description and the two archives as its assets.
 
 ## Configuration
 
