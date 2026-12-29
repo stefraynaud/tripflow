@@ -83,7 +83,10 @@ the folder of the config being edited.
 
 ## Desktop application
 
-The same interface in a window of its own, without a terminal:
+The same interface in a window of its own, without a terminal. Ready-made
+builds for macOS (Apple silicon) and Windows are attached to the
+[releases](https://github.com/stefraynaud/tripflow/releases); pushing a `v*`
+tag publishes a new one. To run it from the source:
 
 ```bash
 pip install -e ".[desktop]"

@@ -1,0 +1,59 @@
+name: Desktop application
+
+# A tag v* builds and publishes a release. A manual run, or a pull request that
+# touches the packaging, only builds, leaving the archives on the run's page.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: [".github/workflows/desktop.yml", "packaging/**", "pyproject.toml", "tripflow/desktop.py"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            archive: tripflow-macos-arm64.zip
+          - os: windows-latest
+            archive: tripflow-windows-x64.zip
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install -e ".[package]"
+      - run: pyinstaller --noconfirm packaging/tripflow.spec
+      - name: Zip (macOS)
+        if: runner.os == 'macOS'
+        # ditto keeps the links and signature a .app bundle relies on
+        run: ditto -c -k --keepParent dist/tripflow.app ${{ matrix.archive }}
+      - name: Zip (Windows)
+        if: runner.os == 'Windows'
+        run: Compress-Archive -Path dist/tripflow -DestinationPath ${{ matrix.archive }}
+      - uses: actions/upload-artifact@v7
+        with:
+          path: ${{ matrix.archive }}
+          archive: false  # already a zip
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: archives
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" archives/*.zip --repo "$GITHUB_REPOSITORY" --generate-notes --verify-tag
+        env:
+          GH_TOKEN: ${{ github.token }}
