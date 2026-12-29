@@ -24,7 +24,7 @@ labels popping up at named stops and the other trips shown in the background.
 - **Zoom to the trip** (on by default, `--no-zoom-to-trip` to turn it off):
   `appearance.camera.zoom_to_trip` opens on all the trips, then zooms in on the
   one being traced, then back out.
-- **Draft**: `--draft`, or the Draft box of the web interface, renders quickly
+- **Draft**: `--draft`, or the Quick draft box of the web interface, renders quickly
   at low resolution and frame rate to `<output>_draft`, leaving your settings
   and the real output alone.
 - **Overview at both ends**: animations stay 2 s on the overview before leaving
@@ -73,7 +73,7 @@ tripflow --web FOLDER/trips.cfg       # opens that file first
 ```
 
 Opens a local page (127.0.0.1 only) to edit the `.cfg` files, check them, and
-render snapshots or animations. **Open…** picks a config anywhere on the disk;
+preview an image or create the animation. **Open…** picks a config anywhere on the disk;
 stops are edited in a table (address and label), where a list can be pasted,
 and ⚙ holds the settings of your computer. `--port` and `--no-browser` adjust how it
 starts; the Quit button (or Ctrl+C) stops it. The forms are generated from

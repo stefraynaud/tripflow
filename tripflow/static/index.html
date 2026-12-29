@@ -25,8 +25,15 @@
   h1 { font-size: 18px; margin: 0 12px 0 0; letter-spacing: -.02em; }
   h1 span { color: var(--accent); }
   .spacer { flex: 1; }
-  #quit { margin-left: 16px; }
-  .draft { display: flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+  .draft { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); cursor: pointer; }
+  #outputs { margin-top: 14px; }
+  .help.empty { margin: 0; padding: 40px 16px; text-align: center; border: 1px dashed var(--line);
+           border-radius: 8px; font-size: 13px; }
+  #details { padding: 0; }
+  #details > pre { padding: 0 14px 14px; }
+  .more > summary { padding: 8px 0; color: var(--muted); }
+  .more > summary:hover { background: none; }
   .stopped { display: block; text-align: center; padding: 20vh 20px; color: var(--muted); }
   input, select, button { font: inherit; color: inherit; background: var(--field);
            border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
@@ -98,7 +105,7 @@
   #outputs :is(img, video) { display: block; width: 100%; border-radius: 8px; margin-bottom: 4px; }
   #outputs figure { margin: 0 0 14px; }
   #outputs figcaption { font-size: 12px; color: var(--muted); }
-  #busy { flex-basis: 100%; display: flex; align-items: center; gap: 10px; font-size: 13px; }
+  #busy { margin-top: 12px; display: flex; align-items: center; gap: 10px; font-size: 13px; }
   #busy[hidden] { display: none; }
   #activity { font-variant-numeric: tabular-nums; white-space: nowrap; }
   progress { flex: 1; height: 8px; accent-color: var(--accent); }
@@ -120,21 +127,10 @@
   <button id="browse" title="Open a config file from anywhere on this computer">Open…</button>
   <button id="save">Save</button>
   <button id="save-as">Save as…</button>
-  <button id="gear" title="Settings of this computer, for every config" aria-label="Settings">⚙</button>
   <span id="status" role="status"></span>
   <span class="spacer"></span>
-  <label class="draft" title="Quick, small and jerky, to check the result; the real output is left alone">
-    <input type="checkbox" id="draft"> Draft</label>
-  <button data-run="check" title="Geocode and build routes without rendering">Check</button>
-  <button data-run="snapshot" title="Single image of the whole route">Snapshot</button>
-  <button data-run="animation" class="primary">Render animation</button>
-  <button id="cancel" disabled>Cancel</button>
+  <button id="gear" title="Settings of this computer, for every config">⚙ Settings</button>
   <button id="quit" title="Stop the tripflow server and close this page">Quit</button>
-  <div id="busy" hidden>
-    <span class="spinner" aria-hidden="true"></span>
-    <span id="activity" role="status"></span>
-    <progress id="progress" max="1" aria-label="Render progress"></progress>
-  </div>
 </header>
 <main>
   <section>
@@ -143,13 +139,26 @@
   </section>
   <section class="preview">
     <div class="card">
-      <h2>Result</h2>
-      <div id="outputs"><div class="help">Nothing rendered yet.</div></div>
+      <div class="actions">
+        <button data-run="animation" class="primary" title="Video (or gif) of the trip">Create animation</button>
+        <button data-run="snapshot" title="One picture of the whole route, much faster">Preview image</button>
+        <button data-run="check" title="Find the addresses and routes, without drawing anything">Check stops</button>
+        <button id="cancel" hidden>Cancel</button>
+      </div>
+      <label class="draft"><input type="checkbox" id="draft">
+        Quick draft: low quality, written next to the real output</label>
+      <div id="busy" hidden>
+        <span class="spinner" aria-hidden="true"></span>
+        <span id="activity" role="status"></span>
+        <progress id="progress" max="1" aria-label="Render progress"></progress>
+      </div>
+      <div id="outputs"><div class="help empty">List the stops of a trip, then preview the image or create the
+        animation. The result shows up here.</div></div>
     </div>
-    <div class="card">
-      <h2>Log</h2>
+    <details class="card" id="details">
+      <summary>Details</summary>
       <pre id="log"></pre>
-    </div>
+    </details>
   </section>
 </main>
 <dialog id="settings">
@@ -206,10 +215,30 @@ async function api(path, body) {
 }
 
 // `open` remembers which trips and themes are unfolded, as "section/name"
-const state = { defaultMode: "", spec: null, configs: [], values: {}, loaded: "", tab: "trips", dirty: false, open: new Set(), quit: false };
+const state = { more: false, defaultMode: "", spec: null, configs: [], values: {}, loaded: "", tab: "trips", dirty: false, open: new Set(), quit: false };
 const NEW_NAME = "tripflow.cfg";  // what an unsaved config is run as
 // selects whose choices are the names of user-editable subsections
 const CHOICES = { "appearance.theme": "themes", "trips.active": "trips" };
+
+// What the page calls the keys of the specs; a key that isn't here keeps its name.
+const NAMES = {
+  active: "trip to animate", mode: "travel by", color: "trail color", output: "output file",
+  tiles: "background map", projection: "map projection", zoom: "map detail level",
+  padding: "margin around trips", figsize: "image size (inches)", dpi: "resolution (dpi)",
+  bitrate: "video quality (kbps)", show_progress: "show distance", line_width: "line width",
+  point_size: "marker size", show_full_route: "show the route ahead", label_fontsize: "text size",
+  label_offset: "gap to marker", label_all: "label every stop", reveal_start_label: "label start at once",
+  show_context: "show other trips", context_alpha: "opacity", context_linewidth_scale: "width (share)",
+  title_fontsize: "title size", follow: "camera follows", follow_window_km: "visible width (km)",
+  zoom_to_trip: "zoom to trip", zoom_duration: "zoom time (s)", duration: "travel time (s)",
+  fps: "frames per second", hold: "pause at stops (s)", hold_labeled_only: "pause at labelled only",
+  overview: "overview at ends (s)", arc_height: "flight arc bow",
+};
+// what an empty field means, where the spec has no default to show
+const UNSET = { color: "from theme", zoom: "automatic", title: "no title" };
+// shown at once; the other settings of a tab wait under "More options"
+const BASIC = new Set(["output", "theme", "tiles", "projection", "title", "show_progress", "show_context",
+                       "duration", "hold", "overview", "follow"]);
 
 function status(text, level = "") {
   $("status").textContent = text;
@@ -263,7 +292,7 @@ function field(path, key, spec, store = config) {
   const id = store.prefix + path.join("/");
   const value = lookup(path, store.values);
   const box = el("div", { className: "field" });
-  const label = el("label", { htmlFor: id, title: spec.help }, key.replaceAll("_", " "));
+  const label = el("label", { htmlFor: id, title: spec.help }, NAMES[key] ?? key.replaceAll("_", " "));
   const reset = el("button", { type: "button", className: "link", title: "Back to default", textContent: "↺" });
   const refresh = (v) => box.classList.toggle("set", v !== undefined);
   const set = (v) => { assign(path, v, store); refresh(v); };
@@ -298,7 +327,7 @@ function field(path, key, spec, store = config) {
     box.append(...stopsTable(id, value ?? "", set));
   } else {
     const numeric = spec.type === "integer" || spec.type === "float";
-    const input = el("input", { id, type: numeric ? "number" : "text", placeholder: shown(spec.default),
+    const input = el("input", { id, type: numeric ? "number" : "text", placeholder: UNSET[key] ?? shown(spec.default),
       step: spec.type === "integer" ? "1" : "any", value: value ?? "", spellcheck: false });
     const swatch = el("span", { className: "swatch" });
     const paint = () => {
@@ -412,12 +441,15 @@ function card(title, help, ...content) {
             ...content);
 }
 
-function sectionCards(path, title, spec) {
-  const fields = inConfig(path, spec.fields);
+// The cards of one level of options: the basic ones, or the others. A value the
+// file sets is always basic, so that nothing in effect is out of sight.
+function sectionCards(path, title, spec, more) {
+  const fields = Object.fromEntries(Object.entries(inConfig(path, spec.fields))
+    .filter(([key]) => (BASIC.has(key) || lookup([...path, key]) !== undefined) !== more));
   const overrides = Object.values(fields).some((f) => f.user)
     ? "This file sets values that replace your settings (⚙); ↺ removes them." : "";
   const cards = Object.keys(fields).length ? [card(title, overrides || spec.help, grid(path, fields))] : [];
-  for (const [name, sub] of Object.entries(spec.sections)) cards.push(...sectionCards([...path, name], name, sub));
+  for (const [name, sub] of Object.entries(spec.sections)) cards.push(...sectionCards([...path, name], name, sub, more));
   return cards;
 }
 
@@ -542,9 +574,13 @@ function render() {
     return tab;
   }));
   const spec = sections[state.tab];
-  $("form").replaceChildren(...("__many__" in spec.sections
-    ? collectionCards(state.tab, spec) : sectionCards([state.tab], state.tab, spec)),
-    ...(state.tab === "appearance" ? sectionCards(["routing"], "routing", sections.routing) : []));
+  if ("__many__" in spec.sections) return $("form").replaceChildren(...collectionCards(state.tab, spec));
+  const cards = (more) => [...sectionCards([state.tab], state.tab, spec, more),
+    ...(state.tab === "appearance" ? sectionCards(["routing"], "routing", sections.routing, more) : [])];
+  const others = cards(true);
+  const fold = el("details", { className: "more", open: state.more }, el("summary", {}, "More options"), ...others);
+  fold.ontoggle = () => { if (fold.isConnected) state.more = fold.open; };
+  $("form").replaceChildren(...cards(false), ...(others.length ? [fold] : []));
 }
 
 async function openSettings() {
@@ -666,7 +702,7 @@ function advance(share) {
 
 function setRunning(running) {
   for (const button of document.querySelectorAll("[data-run]")) button.disabled = running;
-  $("cancel").disabled = !running;
+  $("cancel").hidden = !running;
   $("busy").hidden = !running;
   clearInterval(activity.timer);
   if (!running) return;
@@ -679,6 +715,7 @@ function setRunning(running) {
 function show(event) {
   if (event.type === "log") {
     $("log").append(el("div", { className: event.level, textContent: event.text }));
+    if (event.level === "ERROR") $("details").open = true;
     $("log").scrollTop = $("log").scrollHeight;
   } else if (event.type === "trip") {
     Object.assign(activity, { position: event.position, count: event.count, frame: "",
@@ -719,7 +756,8 @@ async function start(mode) {
   status("");
   await api("/api/run", { name: state.loaded || NEW_NAME, values: pruned(), mode, draft: $("draft").checked });
   $("log").replaceChildren();
-  if (mode !== "check") $("outputs").replaceChildren();
+  if (mode === "check") $("details").open = true;  // the summary of a check is there
+  else $("outputs").replaceChildren();
   await follow();
 }
 
@@ -748,7 +786,7 @@ $("settings").onkeydown = (e) => {
   if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); $("settings").close("save"); }
 };
 $("quit").onclick = guard(async () => {
-  const lost = [state.dirty && "unsaved changes", !$("cancel").disabled && "the running render"].filter(Boolean);
+  const lost = [state.dirty && "unsaved changes", !$("cancel").hidden && "the running render"].filter(Boolean);
   if (lost.length && !confirm(`Quit and lose ${lost.join(" and ")}?`)) return;
   state.quit = true;
   state.dirty = false;

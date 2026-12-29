@@ -54,6 +54,8 @@ def _worker(events, values: dict, config_path: Path, mode: str, draft: bool) -> 
     """Body of the render process: a separate process so that a run can be
     cancelled, and so that matplotlib never runs in a server thread."""
     logging.basicConfig(level=logging.INFO, handlers=[_QueueLogHandler(events)], force=True)
+    for library in ("matplotlib", "PIL"):  # their progress notes mean nothing to the page's reader
+        logging.getLogger(library).setLevel(logging.WARNING)
 
     def progress(frame: int, total: int) -> None:
         if frame % max(1, total // 100) == 0 or frame == total - 1:
