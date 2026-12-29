@@ -27,6 +27,7 @@ import multiprocessing
 import os
 import queue
 import re
+import subprocess
 import sys
 import threading
 import webbrowser
@@ -39,6 +40,24 @@ from .config import (describe_configspec, load_config, read_config_values, read_
 from .pipeline import run
 
 DEFAULT_PORT = 8765
+# what the page may ask the system to open: a config names its output, and
+# opening any other kind of file could run it
+MEDIA_SUFFIXES = {".gif", ".jpg", ".jpeg", ".m4v", ".mkv", ".mov", ".mp4", ".pdf", ".png", ".svg", ".webm"}
+FILE_MANAGER = {"darwin": "Finder", "win32": "Explorer"}.get(sys.platform)
+
+
+def _show_file(path: Path, reveal: bool) -> None:
+    """Open a file with the system's application for it, or (reveal) show it
+    in the file manager."""
+    if sys.platform == "win32":
+        if reveal:
+            subprocess.Popen(["explorer", "/select,", str(path)])
+        else:
+            os.startfile(path)
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", "-R", str(path)] if reveal else ["open", str(path)])
+    else:  # no common way to select a file: show its folder
+        subprocess.Popen(["xdg-open", str(path.parent if reveal else path)])
 
 
 class _QueueLogHandler(logging.Handler):
@@ -69,7 +88,9 @@ def _worker(events, values: dict, config_path: Path, mode: str, draft: bool) -> 
                           dry_run=mode == "check", progress=progress, started=started,
                           draft=draft):
             if output is not None:
-                events.put({"type": "output", "path": str(output.resolve()), "name": str(output)})
+                path = output.resolve()
+                events.put({"type": "output", "path": str(path), "name": path.name,
+                            "folder": path.parent.name, "size": path.stat().st_size})
         events.put({"type": "end", "ok": True})
     except (Exception, SystemExit) as exc:  # noqa: BLE001 - reported to the browser
         events.put({"type": "log", "level": "ERROR", "text": str(exc) or type(exc).__name__})
@@ -221,7 +242,7 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/init":
                 return {"spec": describe_configspec(), "configs": app.configs(),
                         "workspace": str(app.workspace), "job": app.job and app.job.id,
-                        "open": app.initial_config}
+                        "open": app.initial_config, "file_manager": FILE_MANAGER}
             if url.path == "/api/browse":
                 return app.browse(query.get("folder"))
             if url.path == "/api/config":
@@ -260,6 +281,14 @@ class Handler(BaseHTTPRequestHandler):
                 app.job = Job(app.job_count, body["values"], config_path, body["mode"],
                               bool(body.get("draft")))
                 return {"id": app.job.id}
+            if path == "/api/show":
+                output = Path(body["path"])
+                if body["path"] not in app.outputs() or output.suffix.lower() not in MEDIA_SUFFIXES:
+                    raise SystemExit(f"not a file of this run: {output}")
+                if not output.is_file():
+                    raise SystemExit(f"{output} is no longer there")
+                _show_file(output, bool(body.get("reveal")))
+                return {}
             if path == "/api/cancel":
                 if app.job:
                     app.job.cancel()

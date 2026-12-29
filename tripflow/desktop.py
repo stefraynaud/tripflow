@@ -58,7 +58,6 @@ def main(argv: list[str] | None = None) -> None:
     os.chdir(folder)  # relative paths in a config start there
 
     app = App(("127.0.0.1", 0), Path.cwd())  # any free port
-    webview.settings["ALLOW_DOWNLOADS"] = True
     window = webview.create_window("tripflow", f"http://127.0.0.1:{app.server_address[1]}/",
                                    width=1200, height=850, confirm_close=True)
 

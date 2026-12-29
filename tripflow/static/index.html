@@ -25,6 +25,7 @@
   h1 { font-size: 18px; margin: 0 12px 0 0; letter-spacing: -.02em; }
   h1 span { color: var(--accent); }
   .spacer { flex: 1; }
+  #gear { font-size: 24px; line-height: 1; padding: 4px 9px; }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
   .draft { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); cursor: pointer; }
   #outputs { margin-top: 14px; }
@@ -104,7 +105,23 @@
   .preview { position: sticky; top: 72px; }
   #outputs :is(img, video) { display: block; width: 100%; border-radius: 8px; margin-bottom: 4px; }
   #outputs figure { margin: 0 0 14px; }
-  #outputs figcaption { font-size: 12px; color: var(--muted); }
+  #outputs figcaption { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+  .file { flex: 1; min-width: 12em; overflow-wrap: anywhere; }
+  .file strong { display: block; font-weight: 600; }
+  .file span { font-size: 12px; color: var(--muted); }
+  .menu { position: relative; }
+  .menu > summary { padding: 6px 10px; gap: 6px; background: var(--field); border: 1px solid var(--line);
+           border-radius: 8px; font-weight: 500; }
+  .menu > summary::before, .menu[open] > summary::before { content: none; }
+  .menu > summary::after { content: "▾"; color: var(--muted); }
+  .menu > summary:hover { background: var(--field); border-color: var(--accent); }
+  .menu > div { position: absolute; top: calc(100% + 4px); left: 0; min-width: 190px; padding: 4px;
+           background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+           box-shadow: 0 8px 24px #0004; }
+  .menu > div button { display: flex; justify-content: space-between; gap: 16px; width: 100%; border: 0;
+           background: none; text-align: left; }
+  .menu > div button:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+  kbd { font: inherit; font-size: 12px; color: var(--muted); }
   #busy { margin-top: 12px; display: flex; align-items: center; gap: 10px; font-size: 13px; }
   #busy[hidden] { display: none; }
   #activity { font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -124,12 +141,17 @@
 <header>
   <h1>trip<span>flow</span></h1>
   <select id="picker" aria-label="Open a config file"></select>
-  <button id="browse" title="Open a config file from anywhere on this computer">Open…</button>
-  <button id="save">Save</button>
-  <button id="save-as">Save as…</button>
+  <details class="menu" id="file-menu">
+    <summary>File</summary>
+    <div>
+      <button type="button" id="browse" title="Open a config file from anywhere on this computer">Open…</button>
+      <button type="button" id="save">Save <kbd id="save-key">Ctrl+S</kbd></button>
+      <button type="button" id="save-as">Save as…</button>
+    </div>
+  </details>
   <span id="status" role="status"></span>
   <span class="spacer"></span>
-  <button id="gear" title="Settings of this computer, for every config">⚙ Settings</button>
+  <button id="gear" title="Settings of this computer, for every config" aria-label="Settings">⚙︎</button>
   <button id="quit" title="Stop the tripflow server and close this page">Quit</button>
 </header>
 <main>
@@ -215,7 +237,7 @@ async function api(path, body) {
 }
 
 // `open` remembers which trips and themes are unfolded, as "section/name"
-const state = { more: false, defaultMode: "", spec: null, configs: [], values: {}, loaded: "", tab: "trips", dirty: false, open: new Set(), quit: false };
+const state = { fileManager: null, more: false, defaultMode: "", spec: null, configs: [], values: {}, loaded: "", tab: "trips", dirty: false, open: new Set(), quit: false };
 const NEW_NAME = "tripflow.cfg";  // what an unsaved config is run as
 // selects whose choices are the names of user-editable subsections
 const CHOICES = { "appearance.theme": "themes", "trips.active": "trips" };
@@ -712,6 +734,22 @@ function setRunning(running) {
   paintActivity();
 }
 
+// A file of the run. It is already on this computer: open it or find it there.
+function fileRow({ path, name, folder, size }) {
+  const kind = /\.(mp4|m4v|mov|mkv|webm)$/i.test(name) ? "Video" : /\.gif$/i.test(name) ? "Animation" : "Image";
+  const weight = size < 1e6 ? `${Math.max(1, Math.round(size / 1e3))} kB` : `${(size / 1e6).toFixed(1)} MB`;
+  const action = (text, reveal) => {
+    const button = el("button", { type: "button", textContent: text });
+    button.onclick = guard(() => api("/api/show", { path, reveal }));
+    return button;
+  };
+  return el("figcaption", {},
+    el("div", { className: "file" }, el("strong", {}, name),
+       el("span", { title: path }, `${kind} · ${weight} · in ${folder}`)),
+    action("Open", false),
+    action(state.fileManager ? `Show in ${state.fileManager}` : "Show folder", true));
+}
+
 function show(event) {
   if (event.type === "log") {
     $("log").append(el("div", { className: event.level, textContent: event.text }));
@@ -731,8 +769,8 @@ function show(event) {
     const media = /\.(mp4|mov|webm)$/i.test(event.path)
       ? el("video", { src, controls: true, loop: true, muted: true, autoplay: true })
       : el("img", { src, alt: event.name });
-    $("outputs").append(el("figure", {}, media,
-      el("figcaption", {}, el("a", { href: src, download: event.name.split(/[\\/]/).at(-1) }, event.name))));
+    $("outputs").querySelector(".empty")?.remove();  // still there after a reload
+    $("outputs").append(el("figure", {}, media, fileRow(event)));
   } else if (event.type === "end") {
     if (event.ok || event.cancelled) status(event.ok ? "done" : "cancelled");
     else status("run failed — see log", "ERROR");
@@ -772,6 +810,13 @@ const guard = (action) => async (...args) => {
   }
 };
 
+const fileMenu = $("file-menu");
+if (/Mac/.test(navigator.platform)) $("save-key").textContent = "⌘S";
+// the menu closes on a choice, a click elsewhere or Escape
+addEventListener("click", (e) => {
+  if (!fileMenu.contains(e.target) || e.target.closest("button")) fileMenu.open = false;
+});
+addEventListener("keydown", (e) => { if (e.key === "Escape") fileMenu.open = false; });
 $("save").onclick = guard(() => save());
 $("save-as").onclick = askName;
 $("browse").onclick = guard(async () => {
@@ -816,7 +861,7 @@ addEventListener("beforeunload", (e) => { if (state.dirty) e.preventDefault(); }
 
 guard(async () => {
   const init = await api("/api/init");
-  Object.assign(state, { spec: init.spec, configs: init.configs });
+  Object.assign(state, { spec: init.spec, configs: init.configs, fileManager: init.file_manager });
   setTitle(init.workspace);
   if (init.open && !init.configs.includes(init.open)) state.configs.push(init.open);  // deeper than listed
   const first = init.open || (init.configs.includes("tripflow.cfg") ? "tripflow.cfg" : init.configs[0]);
