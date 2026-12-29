@@ -1,6 +1,6 @@
 """Print the section of CHANGES.md for a version: the release's description.
 
-    python .github/release_notes.py 2026.1.1"""
+    python .github/release_notes.py 2026.12.1"""
 
 import sys
 from pathlib import Path

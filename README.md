@@ -112,15 +112,15 @@ respect if you distribute it.
 
 ## Releasing
 
-Versions are `year.1.build`, such as `2026.1.1`.
+Versions are `year.month.build`, such as `2026.12.1` (no leading zero).
 
-1. Describe the version in [`CHANGES.md`](CHANGES.md), under `## 2026.1.1`, and
+1. Describe the version in [`CHANGES.md`](CHANGES.md), under `## 2026.12.1`, and
    commit it to `main`.
 2. Tag that commit and push the tag:
 
    ```bash
-   git tag v2026.1.1
-   git push origin v2026.1.1
+   git tag v2026.12.1
+   git push origin v2026.12.1
    ```
 
 GitHub Actions then builds both applications and publishes the release, with

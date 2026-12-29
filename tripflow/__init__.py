@@ -25,5 +25,5 @@ See `tripflow --help`, or `tripflow --init-config myconfig.ini` to get
 a starter configuration file.
 """
 
-# year.1.build; a release build takes it from its tag
-__version__ = "2026.1.0"
+# year.month.build; a release build takes it from its tag
+__version__ = "2026.12.0"
