@@ -101,6 +101,9 @@ pip install -e ".[package]"
 pyinstaller --noconfirm packaging/tripflow.spec
 ```
 
+On macOS and Linux, `make app` does both in an environment of its own
+(`.venv-desktop`); `make` alone lists the other shortcuts.
+
 The result is in `dist/`: `tripflow.app` on macOS, a `tripflow` folder holding
 the executable on Windows. PyInstaller cannot cross-compile, so build each one
 on its own system. The application is not signed (other computers will warn
