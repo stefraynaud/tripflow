@@ -27,7 +27,7 @@ labels popping up at named stops and the other trips shown in the background.
 - **Draft**: `--draft`, or the Quick draft box of the web interface, renders quickly
   at low resolution and frame rate to `<output>_draft`, leaving your settings
   and the real output alone.
-- **Overview at both ends**: animations stay 2 s on the overview before leaving
+- **Overview at both ends**: animations stay 1.1 s on the overview before leaving
   and after arriving (`--overview`, `timing.overview`; 0 for none).
 - **Multiple trips per config**: any trip not currently animating is drawn
   as a static, faded line in the background for geographic context. If no
