@@ -1,0 +1,36 @@
+ffmpeg in the tripflow application
+==================================
+
+The tripflow application carries a copy of ffmpeg (https://ffmpeg.org/), a
+separate program that it runs to encode videos. ffmpeg is not part of tripflow:
+it keeps its own license, the GNU General Public License, version 2 or later for
+the macOS build, and as stated by its builder for the Windows build. Both texts
+of the license come with this notice.
+
+The executables are those of the imageio-ffmpeg 0.8.2 Python package, unchanged:
+
+  macOS (Apple silicon)  ffmpeg 9.0,   built by https://www.osxexperts.net/
+  Windows (x86_64)       ffmpeg 9.0.2, "essentials" build of
+                         https://www.gyan.dev/ffmpeg/builds/
+                         https://github.com/GyanD/codexffmpeg/releases/tag/9.0.2
+
+Where each one comes from is recorded in
+https://github.com/imageio/imageio-ffmpeg/blob/main/tools/ffmpeg-sources.json
+
+`ffmpeg -version` shows how an executable was configured, and so which libraries
+it includes.
+
+Source code
+-----------
+
+  ffmpeg  https://ffmpeg.org/releases/ffmpeg-9.0.tar.xz
+          https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz
+  x264    https://code.videolan.org/videolan/x264
+  x265    https://bitbucket.org/multicoreware/x265_git
+
+The other libraries are published by their own projects.
+
+For three years after the release that carries this notice, you can also ask for
+the source code of its ffmpeg by opening an issue at
+https://github.com/stefraynaud/tripflow/issues. It will be provided for no more
+than the cost of distributing it.

@@ -22,7 +22,8 @@ dependencies = [
 
 [project.optional-dependencies]
 desktop = ["pywebview", "imageio-ffmpeg"]
-package = ["tripflow[desktop]", "pyinstaller"]
+# the ffmpeg of this version is the one packaging/ffmpeg/ describes
+package = ["tripflow[desktop]", "imageio-ffmpeg==0.8.2", "pyinstaller"]
 docs = ["sphinx", "sphinx-book-theme", "myst-parser", "sphinx-argparse"]
 
 [project.scripts]

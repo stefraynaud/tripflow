@@ -16,7 +16,8 @@ runpy.run_path(os.path.join(SPECPATH, "logo.py"))["save"](icon)
 a = Analysis(
     ["launch.py"],
     pathex=[os.path.dirname(SPECPATH)],  # an editable install is invisible to the analysis
-    datas=collect_data_files("tripflow"),
+    # the license and source offer of the ffmpeg the application carries
+    datas=collect_data_files("tripflow") + [("ffmpeg/*.txt", "licenses")],
     excludes=["tkinter", "IPython", "pytest"],
 )
 pyz = PYZ(a.pure)

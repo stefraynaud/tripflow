@@ -23,6 +23,12 @@ the source of the map in their lower left corner: keep it when you publish them.
 The imagery is provided by NASA's Global Imagery Browse Services (GIBS), part of
 NASA's Earth Science Data and Information System (ESDIS).
 
+## ffmpeg
+
+To make videos, the application carries [ffmpeg](https://ffmpeg.org/), under the
+GNU General Public License. Its license and source code offer are attached to
+each release and included in the application.
+
 ## Other systems
 
 On Linux, or to use tripflow from a terminal, see
