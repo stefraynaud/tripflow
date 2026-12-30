@@ -66,7 +66,7 @@ def add_bool_override(group: argparse._ArgumentGroup, name: str, dest: str, help
     group.add_argument(f"--no-{name}", dest=dest, action="store_false", default=None, help=argparse.SUPPRESS)
 
 
-def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="tripflow",
         epilog=f"Settings of this computer (OSRM server, geocoding language...) are read from "
@@ -142,7 +142,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     g = p.add_argument_group("labels [config: appearance]")
     add_bool_override(g, "label-all", "label_all",
                        "show a label for every stop (using the address when no label is given)")
-    g.add_argument("--label-fontsize", dest="label_fontsize", type=float, default=None)
+    g.add_argument("--label-fontsize", dest="label_fontsize", type=float, default=None,
+                    help="size of the stop labels")
     g.add_argument("--label-offset", dest="label_offset", type=float, default=None,
                     help="gap between a stop's marker and its label, in points")
     add_bool_override(g, "reveal-start-label", "reveal_start_label",
@@ -168,14 +169,20 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                        "start on all the trips, then zoom in on the animated one")
     g.add_argument("--zoom-duration", dest="zoom_duration", type=float, default=None,
                     help="seconds the --zoom-to-trip zoom takes")
-    g.add_argument("--figsize", dest="figsize", type=float, nargs=2, default=None, metavar=("W", "H"))
-    g.add_argument("--dpi", dest="dpi", type=int, default=None)
-    g.add_argument("--line-width", dest="line_width", type=float, default=None)
-    g.add_argument("--point-size", dest="point_size", type=float, default=None)
+    g.add_argument("--figsize", dest="figsize", type=float, nargs=2, default=None, metavar=("W", "H"),
+                    help="image size in inches")
+    g.add_argument("--dpi", dest="dpi", type=int, default=None,
+                    help="resolution, in dots per inch")
+    g.add_argument("--line-width", dest="line_width", type=float, default=None,
+                    help="width of the trail")
+    g.add_argument("--point-size", dest="point_size", type=float, default=None,
+                    help="size of the markers")
     add_bool_override(g, "full-route", "show_full_route", "preview the full route as a faint line")
     add_bool_override(g, "trail-shadow", "trail_shadow", "drop shadow under the active trip's trail")
-    g.add_argument("--title", dest="title", default=None)
-    g.add_argument("--title-fontsize", dest="title_fontsize", type=float, default=None)
+    g.add_argument("--title", dest="title", default=None,
+                    help="title written on the map")
+    g.add_argument("--title-fontsize", dest="title_fontsize", type=float, default=None,
+                    help="size of the title")
     add_bool_override(g, "progress", "show_progress", "show the distance/progress readout")
     g.add_argument("--bitrate", dest="bitrate", type=int, default=None, help="mp4 bitrate (kbps)")
     add_bool_override(g, "context", "show_context",
@@ -186,7 +193,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     g.add_argument("--context-linewidth-scale", dest="context_linewidth_scale", type=float, default=None,
                     help="line width of non-active trips, as a fraction of --line-width")
 
-    return p.parse_args(argv)
+    return p
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    return build_parser().parse_args(argv)
 
 
 def init_config(path: Path) -> None:

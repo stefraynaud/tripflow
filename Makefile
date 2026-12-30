@@ -7,14 +7,15 @@ BIN    := $(VENV)/bin
 STAMP  := $(VENV)/.installed
 FOLDER := examples
 
-.PHONY: help app open run web clean distclean
+.PHONY: help app open run web docs clean distclean
 
 help:
 	@echo "make app        build the application into dist/"
 	@echo "make open       build it, then open it (macOS)"
 	@echo "make run        the desktop window, from the source"
 	@echo "make web        the web interface, from the source (FOLDER=$(FOLDER))"
-	@echo "make clean      remove build/ and dist/"
+	@echo "make docs       build the documentation into docs/_build/html"
+	@echo "make clean      remove build/, dist/ and docs/_build/"
 	@echo "make distclean  also remove $(VENV)"
 
 $(STAMP): pyproject.toml
@@ -34,8 +35,12 @@ run: $(STAMP)
 web: $(STAMP)
 	$(BIN)/tripflow --web $(FOLDER)
 
+docs: $(STAMP)
+	$(BIN)/pip install -q -e ".[docs]"
+	$(BIN)/python -m sphinx -W --keep-going -b html docs docs/_build/html
+
 clean:
-	rm -rf build dist
+	rm -rf build dist docs/_build
 
 distclean: clean
 	rm -rf $(VENV)

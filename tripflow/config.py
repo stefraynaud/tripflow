@@ -273,6 +273,7 @@ def describe_configspec() -> dict:
 
 
 def apply_cli_overrides(cfg: ConfigObj, args) -> None:
+    """Write the flags given on the command line into a loaded config."""
     profile = getattr(args, "profile", None)
     if getattr(args, "theme", None):
         cfg.theme_chosen = True
@@ -305,6 +306,7 @@ def _flatten(section) -> dict:
 
 
 def build_settings(cfg: ConfigObj) -> SimpleNamespace:
+    """The flat namespace of settings, theme colors included, that rendering uses."""
     values = _flatten(cfg["appearance"])
     for section in FLAT_SECTIONS:
         values.update(cfg[section])
@@ -344,6 +346,7 @@ def parse_stops(text: str) -> list[Step]:
 
 
 def collect_trips(cfg: ConfigObj) -> dict[str, Trip]:
+    """The trips of a loaded config, by name; each needs at least two stops."""
     trips: dict[str, Trip] = {}
     trips_section = cfg["trips"]
     inherited = _global_mode(cfg["routing"])

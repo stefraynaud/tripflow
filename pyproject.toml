@@ -23,6 +23,7 @@ dependencies = [
 [project.optional-dependencies]
 desktop = ["pywebview", "imageio-ffmpeg"]
 package = ["tripflow[desktop]", "pyinstaller"]
+docs = ["sphinx", "sphinx-book-theme", "myst-parser", "sphinx-argparse"]
 
 [project.scripts]
 tripflow = "tripflow.cli:main"

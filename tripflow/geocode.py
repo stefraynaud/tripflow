@@ -30,6 +30,8 @@ def trip_cache_path(config_path: Path | None, trip_name: str) -> Path:
 
 
 def geocode_steps(steps: list[Step], user_agent: str, lang: str, cache_path: Path) -> None:
+    """Set the coordinates of each step, from the cache file, else from
+    Nominatim (one request per second), adding new addresses to the cache."""
     from geopy.geocoders import Nominatim
     from geopy.extra.rate_limiter import RateLimiter
 
