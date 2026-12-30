@@ -2,139 +2,36 @@
 
 Turn a list of addresses into an animated map of the trip between them — by road or by air.
 
-Give it an ordered list of stops (a CSV, or a config file with multiple named
-trips) and tripflow geocodes each address, builds a route between them
-(following real roads via [OSRM](https://project-osrm.org/), or a curved
-great-circle arc for long-haul "flight" legs), and renders an animated
-video/gif of a marker travelling along the route — with labels popping up at
-named stops, and any other configured trips shown as faded lines in the
-background for context.
+Give it a config file listing the stops of one or more named trips, and
+tripflow geocodes each address, builds a route between them (a great-circle
+arc for a flight, real roads via [OSRM](https://project-osrm.org/) otherwise)
+and renders an animated video/gif of a marker travelling along the route, with
+labels popping up at named stops and the other trips shown in the background.
 
-## Features
+**Documentation: <https://tripflow.readthedocs.io>**
 
-- **Two ways to run it**: a single CSV/TSV of stops for a quick one-off
-  animation, or a config file (configobj/INI syntax) defining one or more
-  named trips with full control over routing, timing, and appearance.
-- **Road or flight routing**: real road routing via an OSRM server (with a
-  graceful fallback to a curved line if a road route can't be found), or a
-  great-circle arc for trips that cross oceans/continents.
-- **Multiple trips per config**: any trip not currently animating is drawn
-  as a static, faded line in the background for geographic context. If no
-  trip is picked (no `--trip`, nothing set as `active`), tripflow renders
-  *every* configured trip in turn.
-- **Themes**: `light`, `dark`, and `satellite` are built in; define your own
-  by adding a `[themes][[name]]` section to your config — no code required.
-- **Static snapshot or full animation**: render a single image with
-  `--snapshot` to iterate quickly before committing to a full video/gif render.
-- **Geocoding cache**: addresses are geocoded once (via
-  [Nominatim](https://nominatim.org/)) and cached to a JSON file next to your
-  input, so repeat runs and tweaks don't re-hit the network.
+Type the addresses, click **Create animation**, and get a video: by road or by
+air, on a flat map or a turning globe, with several trips and your own colors.
 
 ## Installation
 
-Requires Python >= 3.10. [ffmpeg](https://ffmpeg.org/) must be on your `PATH`
-(or installed in the same environment) to render `.mp4`/`.mov` output; gif
-output needs no external encoder.
+Download the application for macOS (Apple silicon) or Windows from the
+[releases](https://github.com/stefraynaud/tripflow/releases). There is nothing
+else to install.
+
+## For geeks
+
+A command line, a browser version and a Python API (Python >= 3.10, and
+[ffmpeg](https://ffmpeg.org/) for videos):
 
 ```bash
-pip install -e .
+pip install .
+tripflow --init-config mytrip.cfg    # writes a commented starter config
+tripflow mytrip.cfg                  # renders it
+tripflow --web                       # the application's interface, in the browser
 ```
-
-This installs the `tripflow` command.
-
-## Quickstart
-
-The fastest way to try it — no config file needed — is a CSV/TSV with an
-`address` column (and an optional `label` column):
-
-```csv
-address,label
-"Boston, MA, USA",Boston
-"Hartford, CT, USA",Hartford
-"New York, NY, USA",New York
-```
-
-```bash
-tripflow stops.csv --snapshot -o preview.png   # quick static look
-tripflow stops.csv                             # full animation -> tripflow.mp4
-```
-
-For anything beyond a single quick trip — multiple named trips, a custom
-theme, routing/timing tweaks — use a config file:
-
-```bash
-tripflow --init-config mytrip.cfg   # writes a fully-commented starter config
-tripflow --config mytrip.cfg
-```
-
-If a `tripflow.cfg` file exists in the current directory, it's picked up
-automatically — `tripflow` on its own is then enough to render it.
-
-## Configuration
-
-Config files use [configobj](https://configobj.readthedocs.io/) INI syntax.
-Every available key, its type, and its default lives in
-[`tripflow/configspec.ini`](tripflow/configspec.ini) — anything you omit
-falls back to that default, and any matching `--flag` on the command line
-overrides both for that run. A minimal config with two trips:
-
-```ini
-[general]
-    output = out_{trip}.mp4
-
-[appearance]
-    theme = dark
-
-[trips]
-    [[Boston Loop]]
-        stops = """
-            Boston, MA, USA = Boston
-            Providence, RI, USA = Providence
-            """
-
-    [[Coastal Run]]
-        stops = """
-            Portland, ME, USA = Portland
-            Portsmouth, NH, USA = Portsmouth
-            """
-```
-
-Since neither trip is marked `active`, running `tripflow --config this.cfg`
-renders both in turn (`out_Boston Loop.mp4`, `out_Coastal Run.mp4`), each
-shown against the other as background context. Pick one instead with
-`--trip NAME` (or set `active = NAME` under `[trips]`).
-
-`stops` is plain text, one stop per line, so the same address can appear
-more than once (e.g. a round trip back to the start). It can also be a path
-to a CSV/TSV file instead (same `address`/`label` columns as the quick
-one-off mode) -- if the value is an existing file, tripflow loads stops from
-there rather than parsing it as inline text.
-
-### Themes
-
-```ini
-[themes]
-    [[sunset]]
-        trail = '#ff6b35'
-        label_bg = '#2b1a0e'
-        label_fg = '#ffe8cc'
-        context_color = '#555555'
-
-[appearance]
-    theme = sunset
-```
-
-Any key you don't set falls back to that theme's own default, or `trail`'s
-color for `point`. `context_color` defaults to `inherit` (each background
-trip keeps its own `color`, or the theme's `trail`); set it to a hex color
-to mute every background trip to one uniform shade instead.
 
 See [`examples/`](examples/) for more, runnable end to end.
-
-## Command-line reference
-
-Run `tripflow --help` for the full flag list — every flag maps to a config
-key (shown in its help text) and overrides it for that run only.
 
 ## License
 

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tripflow"
-version = "0.1.0"
+dynamic = ["version"]  # tripflow.__version__
 description = "Turn a list of addresses into an animated map of the trip between them -- by road or by air."
 requires-python = ">=3.10"
 license = "Apache-2.0"
@@ -16,14 +16,23 @@ dependencies = [
     "requests",
     "geopy",
     "configobj>=5.0",
+    "platformdirs",
     "scipy",
 ]
 
+[project.optional-dependencies]
+desktop = ["pywebview", "imageio-ffmpeg"]
+package = ["tripflow[desktop]", "pyinstaller"]
+docs = ["sphinx", "sphinx-book-theme", "myst-parser", "sphinx-argparse"]
+
 [project.scripts]
 tripflow = "tripflow.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "tripflow.__version__" }
 
 [tool.setuptools.packages.find]
 include = ["tripflow*"]
 
 [tool.setuptools.package-data]
-tripflow = ["configspec.ini", "example.cfg"]
+tripflow = ["trips.ini", "settings.ini", "example.cfg", "static/*"]

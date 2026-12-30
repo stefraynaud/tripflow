@@ -1,0 +1,16 @@
+# Changes
+
+## 2026.12.1
+
+First release.
+
+- Desktop application for macOS (Apple silicon) and Windows.
+- Animated maps of one or more trips from lists of addresses, as mp4, mov or gif,
+  and still images.
+- Flight, driving, walking and cycling trips.
+- Mercator, globe and azimuthal projections, chosen automatically for long trips.
+- Zoom to the traced trip, camera following the traveller, overview at both ends.
+- Light, dark and satellite themes, and your own.
+- NASA Blue Marble imagery for flights, OpenStreetMap otherwise, credited on the
+  map; flights have a yellow trail unless a theme is chosen.
+- For advanced use: command line, browser version and Python API.

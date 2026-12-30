@@ -43,17 +43,9 @@ class Route:
 class Trip:
     """A named, fully-resolved trip: its stops, how its route should be
     built, and how it should look on the map.
-
-    Stops normally come inline from the config's [trips] section
-    (`stops`); `file`/`address_col`/`label_col` only apply to the one
-    "quick one-off" trip built from a positional CLI argument.
     """
     name: str
-    stops: list[Step] | None = None
-    file: str | None = None
-    address_col: str = "address"
-    label_col: str = "label"
+    stops: list[Step]
     mode: str | None = None       # None => inherit the global routing mode
-    profile: str | None = None    # None => inherit the global routing profile
     color: str | None = None      # None => use the active trip's accent color
     active: bool = False

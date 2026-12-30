@@ -31,6 +31,7 @@ MANIFEST
 #  before PyInstaller builds the exe, so as to inject date/other infos into it.
 *.manifest
 *.spec
+!packaging/*.spec
 
 # Installer logs
 pip-log.txt
@@ -192,3 +193,9 @@ cython_debug/
 /*.mov
 /*.gif
 /*.png
+
+# Personal working directory (trip configs, caches, rendered output)
+/my/
+
+# macOS Finder metadata
+.DS_Store

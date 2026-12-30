@@ -1,0 +1,877 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tripflow</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: light-dark(#f4f5f8, #0e1117);
+    --card: light-dark(#fff, #171b24);
+    --field: light-dark(#fff, #0f131b);
+    --text: light-dark(#1b1f27, #e6e9ef);
+    --muted: light-dark(#697080, #8b93a5);
+    --line: light-dark(#e2e5ec, #272d3a);
+    --accent: light-dark(#6d28d9, #a78bfa);
+    --on-accent: light-dark(#fff, #17112b);
+    --error: light-dark(#c0262d, #ff7b81);
+    --warn: light-dark(#a15c00, #f2b45a);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, sans-serif; background: var(--bg); color: var(--text); }
+  header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 20px;
+           background: var(--card); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; }
+  h1 { font-size: 18px; margin: 0 12px 0 0; letter-spacing: -.02em; }
+  h1 span { color: var(--accent); }
+  .spacer { flex: 1; }
+  #gear { font-size: 24px; line-height: 1; padding: 4px 9px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+  .draft { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); cursor: pointer; }
+  #outputs { margin-top: 14px; }
+  .help.empty { margin: 0; padding: 40px 16px; text-align: center; border: 1px dashed var(--line);
+           border-radius: 8px; font-size: 13px; }
+  #details { padding: 0; }
+  #details > pre { padding: 0 14px 14px; }
+  .more > summary { padding: 8px 0; color: var(--muted); }
+  .more > summary:hover { background: none; }
+  .stopped { display: block; text-align: center; padding: 20vh 20px; color: var(--muted); }
+  input, select, button { font: inherit; color: inherit; background: var(--field);
+           border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+  :is(input, select, button):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  button { cursor: pointer; font-weight: 500; }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  button.link { border: 0; background: none; padding: 0 4px; color: var(--muted); }
+  main { display: grid; grid-template-columns: minmax(360px, 1fr) minmax(360px, 1.2fr); gap: 20px; padding: 20px;
+         align-items: start; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+  nav { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 12px; }
+  nav button { border-color: transparent; background: none; text-transform: capitalize; }
+  nav button[aria-selected=true] { background: var(--card); border-color: var(--line); color: var(--accent); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px;
+          margin-bottom: 12px; }
+  .card > h2 { display: flex; align-items: center; gap: 8px; font-size: 14px; margin: 0 0 10px;
+          text-transform: capitalize; }
+  .card > h2 input { font-weight: 600; flex: 1; }
+  .help { color: var(--muted); font-size: 12px; margin: -4px 0 10px; }
+  .fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px 14px; }
+  .field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .field.wide { grid-column: 1 / -1; }
+  .field label { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); }
+  .field.set label { color: var(--accent); font-weight: 600; }
+  .field label button { visibility: hidden; margin-left: auto; }
+  .field.set label button { visibility: visible; }
+  .row { display: flex; gap: 6px; }
+  .row > :is(input, select) { flex: 1; width: 100%; min-width: 0; }
+  .stops { display: grid; grid-template-columns: auto minmax(0, 2fr) minmax(0, 1fr) auto; gap: 4px 6px;
+           align-items: center; }
+  .stops input { width: 100%; min-width: 0; }
+  .stops :is(.head, .number) { font-size: 11px; color: var(--muted); }
+  .stops .number { text-align: right; }
+  .stops .tools { display: flex; }
+  .add-stop { align-self: flex-start; margin-top: 4px; }
+  .swatch { width: 11px; height: 11px; border-radius: 3px; border: 1px solid var(--line); }
+  dialog { background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 12px; }
+  dialog::backdrop { background: #0006; }
+  #settings, #browser { width: min(560px, 94vw); }
+  #folder { width: 100%; }
+  #entries { list-style: none; margin: 10px 0 0; padding: 0; height: min(320px, 50vh); overflow: auto; }
+  #entries button { width: 100%; text-align: left; border: 0; background: none; }
+  #entries button:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+  #settings h2 { font-size: 14px; margin: 0 0 10px; }
+  #settings-form h2 { margin-top: 16px; text-transform: capitalize; }
+  dialog label { display: block; margin-bottom: 6px; color: var(--muted); }
+  dialog menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; margin: 14px 0 0; }
+  nav .count { color: var(--muted); font-weight: 400; margin-left: 6px; }
+  .toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+  .toolbar h2 { font-size: 14px; margin: 0; flex: 1; }
+  .entries { padding: 0; overflow: hidden; }
+  details + details { border-top: 1px solid var(--line); }
+  summary { display: flex; align-items: center; gap: 10px; padding: 10px 14px; cursor: pointer; list-style: none; }
+  summary::-webkit-details-marker { display: none; }
+  summary::before { content: "▸"; color: var(--muted); }
+  details[open] > summary::before { content: "▾"; }
+  summary:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+  summary strong { white-space: nowrap; }
+  summary .about { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+           color: var(--muted); font-size: 12px; }
+  summary .badge { font-size: 11px; font-weight: 600; color: var(--on-accent); background: var(--accent);
+           border-radius: 99px; padding: 1px 8px; }
+  details > .body { padding: 4px 14px 14px; }
+  details .rename { display: flex; gap: 8px; margin-bottom: 10px; }
+  details .rename input { flex: 1; font-weight: 600; }
+  .preview { position: sticky; top: 72px; }
+  #outputs :is(img, video) { display: block; width: 100%; border-radius: 8px; margin-bottom: 4px; }
+  #outputs figure { margin: 0 0 14px; }
+  #outputs figcaption { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+  .file { flex: 1; min-width: 12em; overflow-wrap: anywhere; }
+  .file strong { display: block; font-weight: 600; }
+  .file span { font-size: 12px; color: var(--muted); }
+  .menu { position: relative; }
+  .menu > summary { padding: 6px 10px; gap: 6px; background: var(--field); border: 1px solid var(--line);
+           border-radius: 8px; font-weight: 500; }
+  .menu > summary::before, .menu[open] > summary::before { content: none; }
+  .menu > summary::after { content: "▾"; color: var(--muted); }
+  .menu > summary:hover { background: var(--field); border-color: var(--accent); }
+  .menu > div { position: absolute; top: calc(100% + 4px); left: 0; min-width: 190px; padding: 4px;
+           background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+           box-shadow: 0 8px 24px #0004; }
+  .menu > div button { display: flex; justify-content: space-between; gap: 16px; width: 100%; border: 0;
+           background: none; text-align: left; }
+  .menu > div button:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+  kbd { font: inherit; font-size: 12px; color: var(--muted); }
+  #busy { margin-top: 12px; display: flex; align-items: center; gap: 10px; font-size: 13px; }
+  #busy[hidden] { display: none; }
+  #activity { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  progress { flex: 1; height: 8px; accent-color: var(--accent); }
+  .spinner { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line);
+           border-top-color: var(--accent); animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #log { margin: 0; max-height: 260px; overflow: auto; font: 12px/1.5 ui-monospace, monospace;
+         white-space: pre-wrap; }
+  #log .ERROR { color: var(--error); }
+  #log .WARNING { color: var(--warn); }
+  #status.ERROR { color: var(--error); }
+  #status { color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>trip<span>flow</span></h1>
+  <select id="picker" aria-label="Open a config file"></select>
+  <details class="menu" id="file-menu">
+    <summary>File</summary>
+    <div>
+      <button type="button" id="browse" title="Open a config file from anywhere on this computer">Open…</button>
+      <button type="button" id="save">Save <kbd id="save-key">Ctrl+S</kbd></button>
+      <button type="button" id="save-as">Save as…</button>
+    </div>
+  </details>
+  <span id="status" role="status"></span>
+  <span class="spacer"></span>
+  <button id="gear" title="Settings of this computer, for every config" aria-label="Settings">⚙︎</button>
+  <button id="quit" title="Stop the tripflow server and close this page">Quit</button>
+</header>
+<main>
+  <section>
+    <nav id="tabs" role="tablist"></nav>
+    <div id="form"></div>
+  </section>
+  <section class="preview">
+    <div class="card">
+      <div class="actions">
+        <button data-run="animation" class="primary" title="Video (or gif) of the trip">Create animation</button>
+        <button data-run="snapshot" title="One picture of the whole route, much faster">Preview image</button>
+        <button data-run="check" title="Find the addresses and routes, without drawing anything">Check stops</button>
+        <button id="cancel" hidden>Cancel</button>
+      </div>
+      <label class="draft"><input type="checkbox" id="draft">
+        Quick draft: low quality, written next to the real output</label>
+      <div id="busy" hidden>
+        <span class="spinner" aria-hidden="true"></span>
+        <span id="activity" role="status"></span>
+        <progress id="progress" max="1" aria-label="Render progress"></progress>
+      </div>
+      <div id="outputs"><div class="help empty">List the stops of a trip, then preview the image or create the
+        animation. The result shows up here.</div></div>
+    </div>
+    <details class="card" id="details">
+      <summary>Details</summary>
+      <pre id="log"></pre>
+    </details>
+  </section>
+</main>
+<dialog id="settings">
+  <form method="dialog">
+    <h2>Settings of this computer</h2>
+    <p class="help">Used by every config that doesn't set them itself, here and on the command line.<br>
+      <span id="settings-path"></span></p>
+    <div id="settings-form"></div>
+    <menu>
+      <button value="cancel" formnovalidate>Cancel</button>
+      <button value="save" class="primary">Save settings</button>
+    </menu>
+  </form>
+</dialog>
+<dialog id="browser">
+  <form method="dialog">
+    <label for="folder">Folder</label>
+    <input id="folder" spellcheck="false" autocomplete="off">
+    <ul id="entries"></ul>
+    <menu><button value="cancel">Cancel</button></menu>
+  </form>
+</dialog>
+<dialog id="naming">
+  <form method="dialog">
+    <label for="name">File name</label>
+    <input id="name" size="28" spellcheck="false" autocomplete="off">
+    <menu>
+      <button value="cancel" formnovalidate>Cancel</button>
+      <button value="save" class="primary">Save</button>
+    </menu>
+  </form>
+</dialog>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key in node) node[key] = value;
+    else node.setAttribute(key, value);
+  }
+  node.append(...children);
+  return node;
+}
+
+async function api(path, body) {
+  const options = body && { method: "POST", headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify(body) };
+  const response = await fetch(path, options);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error);
+  return data;
+}
+
+// `open` remembers which trips and themes are unfolded, as "section/name"
+const state = { fileManager: null, more: false, defaultMode: "", spec: null, configs: [], values: {}, loaded: "", tab: "trips", dirty: false, open: new Set(), quit: false };
+const NEW_NAME = "tripflow.cfg";  // what an unsaved config is run as
+// selects whose choices are the names of user-editable subsections
+const CHOICES = { "appearance.theme": "themes", "trips.active": "trips" };
+
+// What the page calls the keys of the specs; a key that isn't here keeps its name.
+const NAMES = {
+  active: "trip to animate", mode: "travel by", color: "trail color", output: "output file",
+  tiles: "background map", projection: "map projection", zoom: "map detail level",
+  padding: "margin around trips", figsize: "image size (inches)", dpi: "resolution (dpi)",
+  bitrate: "video quality (kbps)", show_progress: "show distance", line_width: "line width",
+  point_size: "marker size", show_full_route: "show the route ahead", label_fontsize: "text size",
+  label_offset: "gap to marker", label_all: "label every stop", reveal_start_label: "label start at once",
+  show_context: "show other trips", context_alpha: "opacity", context_linewidth_scale: "width (share)",
+  title_fontsize: "title size", follow: "camera follows", follow_window_km: "visible width (km)",
+  zoom_to_trip: "zoom to trip", zoom_duration: "zoom time (s)", duration: "travel time (s)",
+  fps: "frames per second", hold: "pause at stops (s)", hold_labeled_only: "pause at labelled only",
+  overview: "overview at ends (s)", arc_height: "flight arc bow",
+};
+// what an empty field means, where the spec has no default to show
+const UNSET = { color: "from theme", zoom: "automatic", title: "no title" };
+// shown at once; the other settings of a tab wait under "More options"
+const BASIC = new Set(["output", "theme", "tiles", "projection", "title", "show_progress", "show_context",
+                       "duration", "hold", "overview", "follow"]);
+
+function status(text, level = "") {
+  $("status").textContent = text;
+  $("status").className = level;
+}
+
+function touched() {
+  state.dirty = true;
+  status("unsaved changes");
+}
+
+// Sections are plain objects; lists (figsize) are values.
+const isSection = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+
+function entryNames(section) {
+  const builtIn = Object.keys(state.spec.sections[section].sections).filter((n) => n !== "__many__");
+  const own = Object.keys(state.values[section] || {}).filter((n) => isSection(state.values[section][n]));
+  return [...new Set([...builtIn, ...own])];
+}
+
+// Where a form field reads and writes: the edited config, unless told otherwise.
+const config = { prefix: "", get values() { return state.values; }, changed: touched };
+
+function lookup(path, values = state.values) {
+  return path.reduce((node, key) => node?.[key], values);
+}
+
+function assign(path, value, store = config) {
+  let node = store.values;
+  for (const key of path.slice(0, -1)) node = node[key] ??= {};
+  if (value === undefined) delete node[path.at(-1)];
+  else node[path.at(-1)] = value;
+  store.changed();
+}
+
+// Drop sections left empty by resets, but keep user entries (trips, themes).
+function pruned() {
+  const prune = (node, depth, collection) => Object.fromEntries(Object.entries(node).flatMap(([key, v]) => {
+    if (!isSection(v)) return [[key, v]];
+    const isCollection = depth === 0 && "__many__" in (state.spec.sections[key]?.sections || {});
+    const child = prune(v, depth + 1, isCollection);
+    const userEntry = collection && !(key in state.spec.sections.themes.sections);
+    return Object.keys(child).length || userEntry ? [[key, child]] : [];
+  }));
+  return prune(state.values, 0, false);
+}
+
+const shown = (v) => Array.isArray(v) ? v.join(" × ") : v === true ? "on" : v === false ? "off" : v ?? "none";
+
+function field(path, key, spec, store = config) {
+  const id = store.prefix + path.join("/");
+  const value = lookup(path, store.values);
+  const box = el("div", { className: "field" });
+  const label = el("label", { htmlFor: id, title: spec.help }, NAMES[key] ?? key.replaceAll("_", " "));
+  const reset = el("button", { type: "button", className: "link", title: "Back to default", textContent: "↺" });
+  const refresh = (v) => box.classList.toggle("set", v !== undefined);
+  const set = (v) => { assign(path, v, store); refresh(v); };
+  reset.onclick = () => { assign(path, undefined, store); box.replaceWith(field(path, key, spec, store)); };
+  box.append(label);
+  refresh(value);
+
+  const collection = CHOICES[path.join(".")];
+  if (spec.type === "option" || spec.type === "boolean" || collection) {
+    const choices = spec.type === "boolean" ? [[true, "on"], [false, "off"]]
+      : (collection ? entryNames(collection) : spec.args).map((v) => [v, v]);
+    const unset = path.join(".") === "trips.active" ? "all trips"
+      : `default (${path[0] === "trips" && key === "mode" ? state.defaultMode : shown(spec.default)})`;
+    const select = el("select", { id }, el("option", { value: "", textContent: unset }));
+    for (const [v, text] of choices) select.append(el("option", { value: String(v), textContent: text }));
+    if (value !== undefined && !choices.some(([v]) => v === value))
+      select.append(el("option", { value: String(value), textContent: `${value} (unknown)` }));
+    select.value = value === undefined ? "" : String(value);
+    select.onchange = () => set(select.value === "" ? undefined
+      : spec.type === "boolean" ? select.value === "true" : select.value);
+    box.append(el("div", { className: "row" }, select));
+  } else if (spec.type.endsWith("_list")) {
+    const size = Number(spec.limits.max) || spec.default.length;
+    const inputs = Array.from({ length: size }, (_, i) => el("input", {
+      id: i ? `${id}/${i}` : id, type: "number", step: "any",
+      placeholder: spec.default?.[i] ?? "", value: value?.[i] ?? "" }));
+    for (const input of inputs) input.oninput = () => set(inputs.every((n) => n.value === "") ? undefined
+      : inputs.map((n, i) => n.value === "" ? spec.default[i] : Number(n.value)));
+    box.append(el("div", { className: "row" }, ...inputs));
+  } else if (key === "stops") {
+    box.classList.add("wide");
+    box.append(...stopsTable(id, value ?? "", set));
+  } else {
+    const numeric = spec.type === "integer" || spec.type === "float";
+    const input = el("input", { id, type: numeric ? "number" : "text", placeholder: UNSET[key] ?? shown(spec.default),
+      step: spec.type === "integer" ? "1" : "any", value: value ?? "", spellcheck: false });
+    const swatch = el("span", { className: "swatch" });
+    const paint = () => {
+      const color = input.value || spec.default || "";
+      swatch.hidden = !(path[0] === "themes" || key === "color") || !CSS.supports("color", color);
+      swatch.style.background = color;
+    };
+    input.oninput = () => {
+      set(input.value === "" ? undefined : numeric ? Number(input.value) : input.value);
+      paint();
+    };
+    paint();
+    label.append(swatch);
+    box.append(el("div", { className: "row" }, input));
+  }
+  label.append(reset);
+  if (spec.help) box.title = spec.help;
+  return box;
+}
+
+// Stops as a table, one row each, stored as the core reads them: a line per
+// stop, "address = label".
+function stopsTable(id, value, set) {
+  const lines = (text) => text.split("\n").map((l) => l.trim()).filter(Boolean);
+  const parse = (line) => {
+    const cut = line.indexOf("=");
+    return cut < 0 ? [line, ""] : [line.slice(0, cut).trim(), line.slice(cut + 1).trim()];
+  };
+  const rows = lines(value).map(parse);
+  if (!rows.length) rows.push(["", ""], ["", ""]);
+  const table = el("div", { className: "stops" });
+
+  const store = () => {
+    const kept = rows.filter(([address]) => address.trim())
+      .map(([address, label]) => label.trim() ? `${address.trim()} = ${label.trim()}` : address.trim());
+    set(kept.length > 1 ? `\n${kept.join("\n")}\n` : kept[0]);
+  };
+  // after rows were added, moved or removed
+  const redraw = (focus) => {
+    draw();
+    store();
+    table.dispatchEvent(new Event("change", { bubbles: true }));
+    table.querySelectorAll("input")[focus]?.focus();
+  };
+
+  const input = (i, column, name, props) => {
+    const node = el("input", { value: rows[i][column], spellcheck: false,
+                               "aria-label": `${name} of stop ${i + 1}`, ...props });
+    node.oninput = () => { rows[i][column] = node.value; store(); };
+    node.onkeydown = (e) => {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      rows.splice(i + 1, 0, ["", ""]);
+      redraw(2 * (i + 1));
+    };
+    node.onpaste = (e) => {  // a whole list pasted at once: one row per line
+      const text = e.clipboardData.getData("text");
+      if (!text.trim().includes("\n")) return;
+      e.preventDefault();
+      const pasted = lines(text).map((line) => parse(line.replace("\t", "=")));
+      rows.splice(i, rows[i][0] || rows[i][1] ? 0 : 1, ...pasted);
+      redraw(2 * i);
+    };
+    return node;
+  };
+
+  const tool = (text, title, disabled, action) => {
+    const button = el("button", { type: "button", className: "link", textContent: text, title, disabled });
+    button.onclick = action;
+    return button;
+  };
+
+  function draw() {
+    const head = (text) => el("span", { className: "head" }, text);
+    const move = (i, to) => () => {
+      [rows[i], rows[to]] = [rows[to], rows[i]];
+      redraw(2 * to);
+    };
+    table.replaceChildren(head(""), head("Address"), head("Label (optional)"), head(""),
+      ...rows.flatMap((_, i) => [
+        el("span", { className: "number" }, String(i + 1)),
+        input(i, 0, "Address", i ? { placeholder: "Address" }
+          : { id, placeholder: "Address" }),
+        input(i, 1, "Label", { placeholder: "Label" }),
+        el("span", { className: "tools" },
+          tool("↑", "Move up", i === 0, move(i, i - 1)),
+          tool("↓", "Move down", i === rows.length - 1, move(i, i + 1)),
+          tool("×", "Remove this stop", false, () => { rows.splice(i, 1); if (!rows.length) rows.push(["", ""]); redraw(); })),
+      ]));
+  }
+  draw();
+
+  const add = el("button", { type: "button", className: "add-stop", textContent: "+ Add stop" });
+  add.onclick = () => { rows.push(["", ""]); redraw(2 * (rows.length - 1)); };
+  return [table, add];
+}
+
+const grid = (path, fields, store) =>
+  el("div", { className: "fields" }, ...Object.entries(fields).map(([k, s]) => field([...path, k], k, s, store)));
+
+// User settings are edited behind the gear; a config only shows those it sets itself.
+const inConfig = (path, fields) => Object.fromEntries(Object.entries(fields)
+  .filter(([key, spec]) => !spec.user || lookup([...path, key]) !== undefined));
+
+const hasContent = (path, spec) => Object.keys(inConfig(path, spec.fields)).length > 0
+  || Object.entries(spec.sections).some(([name, sub]) => name === "__many__" || hasContent([...path, name], sub));
+
+function card(title, help, ...content) {
+  const head = typeof title === "string" ? el("h2", {}, title) : title;
+  return el("div", { className: "card" }, head, ...(help ? [el("p", { className: "help", textContent: help })] : []),
+            ...content);
+}
+
+// The cards of one level of options: the basic ones, or the others. A value the
+// file sets is always basic, so that nothing in effect is out of sight.
+function sectionCards(path, title, spec, more) {
+  const fields = Object.fromEntries(Object.entries(inConfig(path, spec.fields))
+    .filter(([key]) => (BASIC.has(key) || lookup([...path, key]) !== undefined) !== more));
+  const overrides = Object.values(fields).some((f) => f.user)
+    ? "This file sets values that replace your settings (⚙); ↺ removes them." : "";
+  const cards = Object.keys(fields).length ? [card(title, overrides || spec.help, grid(path, fields))] : [];
+  for (const [name, sub] of Object.entries(spec.sections)) cards.push(...sectionCards([...path, name], name, sub, more));
+  return cards;
+}
+
+function rename(section, from, to) {
+  if (!to || to === from) return;
+  if (entryNames(section).includes(to) || to in state.spec.sections[section].fields)
+    return status(`"${to}" already exists`, "ERROR");
+  state.values[section] = Object.fromEntries(
+    Object.entries(state.values[section]).map(([k, v]) => [k === from ? to : k, v]));
+  if (section === "trips" && state.values.trips.active === from) state.values.trips.active = to;
+  if (section === "themes" && state.values.appearance?.theme === from) state.values.appearance.theme = to;
+  if (state.open.delete(`${section}/${from}`)) state.open.add(`${section}/${to}`);
+  touched();
+}
+
+function trailColor(theme) {
+  const specs = state.spec.sections.themes.sections;
+  return state.values.themes?.[theme]?.trail ?? (specs[theme] ?? specs.__many__).fields.trail.default;
+}
+
+// What a folded trip or theme says about itself.
+function describe(section, name) {
+  const entry = state.values[section]?.[name] ?? {};
+  if (section === "themes")
+    return { about: name in state.spec.sections.themes.sections ? "built-in" : "custom",
+             color: trailColor(name) };
+  const lines = String(entry.stops ?? "").split("\n").map((l) => l.trim()).filter(Boolean);
+  const place = (line) => line.split("=")[1]?.trim() || line.split("=")[0].split(",")[0].trim();
+  const about = lines.length > 1 ? `${lines.length} stops · ${place(lines[0])} → ${place(lines.at(-1))}`
+    : lines.length ? "1 stop" : "no stops yet";
+  const theme = state.values.appearance?.theme ?? state.spec.sections.appearance.fields.theme.default;
+  return { about: entry.mode ? `${about} · ${entry.mode}` : about, color: entry.color ?? trailColor(theme),
+           active: state.values.trips?.active === name };
+}
+
+function entryRow(section, spec, name) {
+  const noun = section.replace(/s$/, "");
+  const builtIn = name in spec.sections;
+  const key = `${section}/${name}`;
+  const summary = el("summary");
+  const paint = () => {
+    const { about, color, active } = describe(section, name);
+    const dot = el("span", { className: "swatch" });
+    dot.style.background = color && CSS.supports("color", color) ? color : "transparent";
+    summary.replaceChildren(dot, el("strong", {}, name), el("span", { className: "about", title: about }, about),
+                            ...(active ? [el("span", { className: "badge" }, "active")] : []));
+  };
+  paint();
+  const body = el("div", { className: "body" });
+  if (!builtIn) {
+    const input = el("input", { value: name, "aria-label": `${noun} name` });
+    input.onchange = () => { rename(section, name, input.value.trim()); render(); };
+    const remove = el("button", { type: "button", textContent: "Remove" });
+    remove.onclick = () => {
+      if (!confirm(`Remove ${noun} "${name}"?`)) return;
+      delete state.values[section][name];
+      if (section === "trips" && state.values.trips.active === name) delete state.values.trips.active;
+      state.open.delete(key);
+      touched();
+      render();
+    };
+    body.append(el("div", { className: "rename" }, input, remove));
+  }
+  body.append(grid([section, name], spec.sections[builtIn ? name : "__many__"].fields));
+  body.addEventListener("input", paint);
+  body.addEventListener("change", paint);
+  const details = el("details", { open: state.open.has(key) }, summary, body);
+  // recorded on the click itself: the "toggle" event comes too late if something redraws first
+  summary.onclick = (e) => {
+    e.preventDefault();
+    details.open = !details.open;
+    state.open[details.open ? "add" : "delete"](key);
+  };
+  return details;
+}
+
+// [trips] and [themes]: a few settings of their own, then user-named entries.
+function collectionCards(section, spec) {
+  const noun = section.replace(/s$/, "");
+  const names = entryNames(section);
+  const cards = Object.keys(spec.fields).length ? [card(section, spec.help, grid([section], spec.fields))] : [];
+  if (cards.length) cards[0].querySelector("select")?.addEventListener("change", render);  // moves the badge
+
+  const toolbar = el("div", { className: "toolbar" },
+    el("h2", {}, `${names.length} ${names.length === 1 ? noun : section}`));
+  const unfold = (open) => {
+    for (const name of names) state.open[open ? "add" : "delete"](`${section}/${name}`);
+    render();
+  };
+  if (names.length > 1) {
+    for (const [text, open] of [["Expand all", true], ["Collapse all", false]]) {
+      const button = el("button", { type: "button", className: "link", textContent: text });
+      button.onclick = () => unfold(open);
+      toolbar.append(button);
+    }
+  }
+  const add = el("button", { type: "button", textContent: `+ Add ${noun}` });
+  add.onclick = () => {
+    let i = 1;
+    while (names.includes(`${noun} ${i}`)) i++;
+    (state.values[section] ??= {})[`${noun} ${i}`] = {};
+    state.open.add(`${section}/${noun} ${i}`);
+    touched();
+    render();
+  };
+  toolbar.append(add);
+  const list = el("div", { className: "card entries" }, ...names.map((name) => entryRow(section, spec, name)));
+  return [...cards, toolbar, ...(names.length ? [list] : [])];
+}
+
+function render() {
+  const { sections } = state.spec;
+  // trips first: it is what gets edited most
+  // what little [routing] holds for a config is shown under Appearance
+  const tabs = Object.keys(sections).filter((name) => name !== "routing" && hasContent([name], sections[name]))
+    .sort((a, b) => (b === "trips") - (a === "trips"));
+  if (!tabs.includes(state.tab)) state.tab = "trips";
+  $("tabs").replaceChildren(...tabs.map((name) => {
+    const tab = el("button", { type: "button", role: "tab", "aria-selected": String(name === state.tab) }, name);
+    if (name === "trips") tab.append(el("span", { className: "count" }, String(entryNames(name).length)));
+    tab.onclick = () => { state.tab = name; render(); };
+    return tab;
+  }));
+  const spec = sections[state.tab];
+  if ("__many__" in spec.sections) return $("form").replaceChildren(...collectionCards(state.tab, spec));
+  const cards = (more) => [...sectionCards([state.tab], state.tab, spec, more),
+    ...(state.tab === "appearance" ? sectionCards(["routing"], "routing", sections.routing, more) : [])];
+  const others = cards(true);
+  const fold = el("details", { className: "more", open: state.more }, el("summary", {}, "More options"), ...others);
+  fold.ontoggle = () => { if (fold.isConnected) state.more = fold.open; };
+  $("form").replaceChildren(...cards(false), ...(others.length ? [fold] : []));
+}
+
+async function openSettings() {
+  const { values, path } = await api("/api/settings");
+  const store = { prefix: "settings:", values, changed: () => {} };
+  $("settings-path").textContent = path;
+  $("settings-form").replaceChildren(...Object.entries(state.spec.sections).flatMap(([name, section]) => {
+    const fields = Object.fromEntries(Object.entries(section.fields).filter(([, spec]) => spec.user));
+    return Object.keys(fields).length ? [el("h2", {}, name), grid([name], fields, store)] : [];
+  }));
+  $("settings").returnValue = "";
+  $("settings").onclose = guard(async () => {
+    if ($("settings").returnValue !== "save") return;
+    const kept = Object.entries(values).filter(([, section]) => Object.keys(section).length);
+    await api("/api/settings", { values: Object.fromEntries(kept) });
+    await readDefaultMode();
+    render();
+    status("settings saved");
+  });
+  $("settings").showModal();
+}
+
+async function browse(folder) {
+  const found = await api(`/api/browse${folder ? `?folder=${encodeURIComponent(folder)}` : ""}`);
+  const entry = (text, action) => {
+    const button = el("button", { type: "button", textContent: text });
+    button.onclick = guard(action);
+    return el("li", {}, button);
+  };
+  $("folder").value = found.folder;
+  $("entries").replaceChildren(
+    ...(found.parent ? [entry("↑ parent folder", () => browse(found.parent))] : []),
+    ...found.configs.map((name) => entry(`📄 ${name}`, () => openFrom(found.folder, name))),
+    ...found.folders.map((sub) => entry(`📁 ${sub.name}`, () => browse(sub.path))));
+}
+
+async function openFrom(folder, name) {
+  if (state.dirty && !confirm("Discard unsaved changes?")) return;
+  const { configs, workspace } = await api("/api/open", { folder, name });
+  $("browser").close();
+  state.configs = configs;
+  setTitle(workspace);
+  $("outputs").replaceChildren();
+  $("log").replaceChildren();
+  await open(name);
+}
+
+const setTitle = (workspace) => { document.title = `tripflow — ${workspace.split(/[\\/]/).at(-1)}`; };
+
+function fillPicker() {
+  const fresh = state.loaded ? "New config…" : "New config (not saved)";
+  $("picker").replaceChildren(
+    el("option", { value: "", textContent: fresh }),
+    ...state.configs.map((c) => el("option", { value: c, textContent: c })));
+  $("picker").value = state.loaded;
+}
+
+// The mode is set trip by trip here: a mode for the whole file is handed to the
+// trips that don't have their own (and written that way on the next save).
+function moveModeToTrips(values) {
+  const mode = values.routing?.mode;
+  const trips = Object.values(values.trips || {}).filter(isSection);
+  if (!mode || !trips.length) return;
+  for (const trip of trips) trip.mode ??= mode;
+  delete values.routing.mode;
+}
+
+async function readDefaultMode() {
+  const { values } = await api("/api/settings");
+  state.defaultMode = values.routing?.mode ?? state.spec.sections.routing.fields.mode.default;
+}
+
+async function open(name) {
+  const values = name ? (await api(`/api/config?name=${encodeURIComponent(name)}`)).values : {};
+  moveModeToTrips(values);
+  Object.assign(state, { values, loaded: name, dirty: false, open: new Set() });
+  // a single trip has nothing to choose from: show it unfolded
+  const trips = Object.keys(values.trips || {}).filter((n) => isSection(values.trips[n]));
+  if (trips.length === 1) state.open.add(`trips/${trips[0]}`);
+  fillPicker();
+  render();
+  status(name ? "" : "new config");
+}
+
+async function save(name = state.loaded) {
+  if (!name) return askName();
+  // nothing edited: leave the file exactly as its author wrote it
+  if (!state.dirty && name === state.loaded) return status("saved");
+  if (name !== state.loaded && state.configs.includes(name) && !confirm(`Overwrite ${name}?`)) return;
+  const { configs } = await api("/api/config", { name, values: pruned() });
+  Object.assign(state, { configs, loaded: name, dirty: false });
+  fillPicker();
+  status("saved");
+}
+
+function askName() {
+  $("name").value = state.loaded || NEW_NAME;
+  $("naming").returnValue = "";
+  $("naming").showModal();
+  $("name").select();
+}
+
+// The bar under the header: what is running, how far, since when. Without a
+// value the bar just moves: routing and map tiles can't be measured.
+const activity = { since: 0, trip: "", frame: "", position: 1, count: 1, timer: 0 };
+
+function paintActivity() {
+  const seconds = Math.floor((Date.now() - activity.since) / 1000);
+  const clock = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  $("activity").textContent = [activity.trip, activity.frame || "preparing…", clock].filter(Boolean).join(" · ");
+}
+
+// overall progress: the trips done, plus the share of the current one
+function advance(share) {
+  const done = (activity.position - 1 + share) / activity.count;
+  if (done > 0) $("progress").value = done;
+  else $("progress").removeAttribute("value");
+}
+
+function setRunning(running) {
+  for (const button of document.querySelectorAll("[data-run]")) button.disabled = running;
+  $("cancel").hidden = !running;
+  $("busy").hidden = !running;
+  clearInterval(activity.timer);
+  if (!running) return;
+  Object.assign(activity, { since: Date.now(), trip: "", frame: "", position: 1, count: 1,
+                            timer: setInterval(paintActivity, 1000) });
+  advance(0);
+  paintActivity();
+}
+
+// A file of the run. It is already on this computer: open it or find it there.
+function fileRow({ path, name, folder, size }) {
+  const kind = /\.(mp4|m4v|mov|mkv|webm)$/i.test(name) ? "Video" : /\.gif$/i.test(name) ? "Animation" : "Image";
+  const weight = size < 1e6 ? `${Math.max(1, Math.round(size / 1e3))} kB` : `${(size / 1e6).toFixed(1)} MB`;
+  const action = (text, reveal) => {
+    const button = el("button", { type: "button", textContent: text });
+    button.onclick = guard(() => api("/api/show", { path, reveal }));
+    return button;
+  };
+  return el("figcaption", {},
+    el("div", { className: "file" }, el("strong", {}, name),
+       el("span", { title: path }, `${kind} · ${weight} · in ${folder}`)),
+    action("Open", false),
+    action(state.fileManager ? `Show in ${state.fileManager}` : "Show folder", true));
+}
+
+function show(event) {
+  if (event.type === "log") {
+    $("log").append(el("div", { className: event.level, textContent: event.text }));
+    if (event.level === "ERROR") $("details").open = true;
+    $("log").scrollTop = $("log").scrollHeight;
+  } else if (event.type === "trip") {
+    Object.assign(activity, { position: event.position, count: event.count, frame: "",
+      trip: event.count > 1 ? `${event.name} (${event.position}/${event.count})` : event.name });
+    advance(0);
+    paintActivity();
+  } else if (event.type === "progress") {
+    activity.frame = `frame ${event.done} / ${event.total}`;
+    advance(event.done / event.total);
+    paintActivity();
+  } else if (event.type === "output") {
+    const src = `/output?path=${encodeURIComponent(event.path)}&t=${Date.now()}`;
+    const media = /\.(mp4|mov|webm)$/i.test(event.path)
+      ? el("video", { src, controls: true, loop: true, muted: true, autoplay: true })
+      : el("img", { src, alt: event.name });
+    $("outputs").querySelector(".empty")?.remove();  // still there after a reload
+    $("outputs").append(el("figure", {}, media, fileRow(event)));
+  } else if (event.type === "end") {
+    if (event.ok || event.cancelled) status(event.ok ? "done" : "cancelled");
+    else status("run failed — see log", "ERROR");
+  }
+}
+
+async function follow() {
+  let since = 0;
+  let job;
+  do {
+    job = await api(`/api/job?since=${since}`);
+    job.events.forEach(show);
+    since += job.events.length;
+    if (job.running) await new Promise((resolve) => setTimeout(resolve, 400));
+  } while (job.running && !state.quit);
+  setRunning(false);
+}
+
+async function start(mode) {
+  setRunning(true);  // at once, so that the click visibly does something
+  status("");
+  await api("/api/run", { name: state.loaded || NEW_NAME, values: pruned(), mode, draft: $("draft").checked });
+  $("log").replaceChildren();
+  if (mode === "check") $("details").open = true;  // the summary of a check is there
+  else $("outputs").replaceChildren();
+  await follow();
+}
+
+const guard = (action) => async (...args) => {
+  try {
+    await action(...args);
+  } catch (error) {
+    if (state.quit) return;  // the server is gone, as asked
+    status("error — see log", "ERROR");
+    show({ type: "log", level: "ERROR", text: error.message });
+    setRunning(false);
+  }
+};
+
+const fileMenu = $("file-menu");
+if (/Mac/.test(navigator.platform)) $("save-key").textContent = "⌘S";
+// the menu closes on a choice, a click elsewhere or Escape
+addEventListener("click", (e) => {
+  if (!fileMenu.contains(e.target) || e.target.closest("button")) fileMenu.open = false;
+});
+addEventListener("keydown", (e) => { if (e.key === "Escape") fileMenu.open = false; });
+$("save").onclick = guard(() => save());
+$("save-as").onclick = askName;
+$("browse").onclick = guard(async () => {
+  await browse();
+  $("browser").showModal();
+});
+$("folder").onkeydown = (e) => {
+  if (e.key === "Enter") { e.preventDefault(); guard(() => browse($("folder").value))(); }
+};
+$("gear").onclick = guard(openSettings);
+$("settings").onkeydown = (e) => {
+  if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); $("settings").close("save"); }
+};
+$("quit").onclick = guard(async () => {
+  const lost = [state.dirty && "unsaved changes", !$("cancel").hidden && "the running render"].filter(Boolean);
+  if (lost.length && !confirm(`Quit and lose ${lost.join(" and ")}?`)) return;
+  state.quit = true;
+  state.dirty = false;
+  await api("/api/quit", {});
+  clearInterval(activity.timer);  // its elements are about to go
+  window.close();  // browsers only allow this for some windows: otherwise say so
+  document.body.className = "stopped";
+  document.body.textContent = "tripflow has stopped. You can close this tab.";
+});
+$("naming").onclose = guard(async () => {
+  const name = $("name").value.trim();
+  if ($("naming").returnValue === "save" && name) await save(name);
+});
+$("cancel").onclick = guard(() => api("/api/cancel", {}));
+for (const button of document.querySelectorAll("[data-run]")) button.onclick = guard(() => start(button.dataset.run));
+$("name").onkeydown = (e) => {
+  if (e.key === "Enter") { e.preventDefault(); $("naming").close("save"); }
+};
+$("picker").onchange = guard(async () => {
+  if (state.dirty && !confirm("Discard unsaved changes?")) $("picker").value = state.loaded;
+  else await open($("picker").value);
+});
+addEventListener("keydown", (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); guard(() => save())(); }
+});
+addEventListener("beforeunload", (e) => { if (state.dirty) e.preventDefault(); });
+
+guard(async () => {
+  const init = await api("/api/init");
+  Object.assign(state, { spec: init.spec, configs: init.configs, fileManager: init.file_manager });
+  setTitle(init.workspace);
+  if (init.open && !init.configs.includes(init.open)) state.configs.push(init.open);  // deeper than listed
+  const first = init.open || (init.configs.includes("tripflow.cfg") ? "tripflow.cfg" : init.configs[0]);
+  await readDefaultMode();
+  try { await open(first || ""); } catch (error) { await open(""); throw error; }
+  if (init.job) {  // reloaded during or after a run
+    setRunning(true);
+    await follow();
+  }
+})();
+</script>
+</body>
+</html>

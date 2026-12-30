@@ -22,6 +22,9 @@ from .model import Route, Step
 
 logger = logging.getLogger(__name__)
 
+# the decorative bow of a flight arc stops here, short of the edge of the map
+MAX_ARC_LAT = 80.0
+
 
 def _geod():
     from pyproj import Geod
@@ -58,8 +61,14 @@ def build_flight_segment(a: Step, b: Step, points_per_100km: int, arc_height: fl
     dx, dy = lons[-1] - lons[0], lats[-1] - lats[0]
     norm = np.hypot(dx, dy) or 1.0
     perp_x, perp_y = -dy / norm, dx / norm
-    lons = lons + perp_x * bulge
-    lats = lats + perp_y * bulge
+    # flatten the bow as much as needed to keep it on the map (the great circle
+    # itself is left alone, however far north or south it goes)
+    rise = perp_y * bulge
+    room = np.maximum(MAX_ARC_LAT - np.sign(rise) * lats, 0.0)
+    over = np.abs(rise) > room
+    scale = np.min(room[over] / np.abs(rise[over]), initial=1.0)
+    lons = lons + perp_x * bulge * scale
+    lats = lats + rise * scale
     return list(zip(lons.tolist(), lats.tolist()))
 
 
@@ -82,17 +91,21 @@ def build_road_segment(a: Step, b: Step, osrm_url: str, profile: str, timeout: f
         return None
 
 
-def build_route(steps: list[Step], mode: str, osrm_url: str, profile: str,
-                 points_per_100km: int, arc_height: float, timeout: float) -> Route:
+def build_route(steps: list[Step], mode: str, osrm_url: str, points_per_100km: int,
+                 arc_height: float, timeout: float) -> Route:
+    """`mode` is "flight", or the OSRM profile of a road trip."""
     logger.info("building route: %d stops, mode=%s", len(steps), mode)
+    if mode in ("walking", "cycling") and "router.project-osrm.org" in osrm_url:
+        logger.warning("the public OSRM server only routes cars: this %s route is a driving one "
+                       "(set routing.osrm_url_%s to a server that supports it)", mode, mode)
     all_lon: list[float] = [steps[0].lon]
     all_lat: list[float] = [steps[0].lat]
     waypoint_idx = [0]
 
     for a, b in zip(steps, steps[1:]):
         seg: list[tuple[float, float]] | None = None
-        if mode == "road":
-            seg = build_road_segment(a, b, osrm_url, profile, timeout)
+        if mode != "flight":
+            seg = build_road_segment(a, b, osrm_url, mode, timeout)
         if seg is None:
             seg = build_flight_segment(a, b, points_per_100km, arc_height if mode == "flight" else 0.0)
         # seg includes both endpoints; drop the leading point (already last point added)
@@ -111,7 +124,9 @@ def build_route(steps: list[Step], mode: str, osrm_url: str, profile: str,
 def build_timeline(route: Route, steps: list[Step], fps: int, duration_s: float,
                     hold_s: float, hold_labeled_only: bool) -> np.ndarray:
     """Turns "distance travelled" + "dwell at labeled stops" into a
-    per-frame cumulative-distance schedule."""
+    per-frame cumulative-distance schedule. Holds at every qualifying stop
+    except the very first (nothing to pause for before departure) -- the
+    last stop (arrival) does hold, so even a straight 2-stop trip pauses."""
     events: list[tuple[str, float, float]] = []  # (kind, target_km, duration_s)
     prev_km = 0.0
     for i, wp in enumerate(route.waypoint_idx):
@@ -121,7 +136,7 @@ def build_timeline(route: Route, steps: list[Step], fps: int, duration_s: float,
             events.append(("move", km, frac * duration_s))
         prev_km = km
         do_hold = hold_s > 0 and (not hold_labeled_only or steps[i].label)
-        if do_hold and 0 < i < len(route.waypoint_idx) - 1:
+        if do_hold and i > 0:
             events.append(("hold", km, hold_s))
 
     total_s = sum(e[2] for e in events)
@@ -148,3 +163,21 @@ def build_timeline(route: Route, steps: list[Step], fps: int, duration_s: float,
             frac = min(1.0, local_t / dur)
             schedule[fi] = km_cursor + (target_km - km_cursor) * frac
     return schedule
+
+
+def add_overviews(schedule: np.ndarray, total_km: float, still: int, zoom_in: int,
+                  zoom_out: int) -> tuple[np.ndarray, np.ndarray]:
+    """Extend a schedule with `still` frames on the overview at both ends, and
+    the frames of the zooms from and back to it.
+
+    Returns the schedule and, per frame, how close the view is to the trip:
+    0 on the overview, 1 on the trip, eased in between."""
+    def ramp(n):
+        t = np.arange(n) / max(n, 1)
+        return t * t * (3 - 2 * t)
+
+    closeness = np.concatenate([np.zeros(still), ramp(zoom_in), np.ones(len(schedule)),
+                                ramp(zoom_out)[::-1], np.zeros(still)])
+    schedule = np.concatenate([np.zeros(still + zoom_in), schedule, np.full(zoom_out + still, total_km)])
+    return schedule, closeness
+
