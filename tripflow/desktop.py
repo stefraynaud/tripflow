@@ -48,6 +48,12 @@ def main(argv: list[str] | None = None) -> None:
     for name in ("stdout", "stderr"):
         if getattr(sys, name) is None:
             setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))
+    # the OpenSSL of a packaged macOS app looks for certificates where the Python that
+    # built it keeps them: give it the bundled ones; the render process inherits this
+    if sys.platform == "darwin" and getattr(sys, "frozen", False):
+        import certifi
+
+        os.environ.setdefault("SSL_CERT_FILE", certifi.where())
 
     import webview
 

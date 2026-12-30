@@ -1,5 +1,10 @@
 # Changes
 
+## 2026.12.2
+
+- macOS application: new addresses can be looked up again. In 2026.12.1, this
+  failed with `CERTIFICATE_VERIFY_FAILED`.
+
 ## 2026.12.1
 
 First release.
