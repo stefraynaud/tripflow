@@ -13,4 +13,7 @@ First release.
 - Light, dark and satellite themes, and your own.
 - NASA Blue Marble imagery for flights, OpenStreetMap otherwise, credited on the
   map; flights have a yellow trail unless a theme is chosen.
+- Videos and images are written next to the config file.
+- An Output tab chooses their folder and names; the application opens and saves
+  configs with the dialogs of the system.
 - For advanced use: command line, browser version and Python API.

@@ -61,6 +61,17 @@ def main(argv: list[str] | None = None) -> None:
     window = webview.create_window("tripflow", f"http://127.0.0.1:{app.server_address[1]}/",
                                    width=1200, height=850, confirm_close=True)
 
+    def dialog(kind: str, folder: str, name: str) -> str | None:
+        kinds = {"open": webview.FileDialog.OPEN, "save": webview.FileDialog.SAVE,
+                 "folder": webview.FileDialog.FOLDER}
+        chosen = window.create_file_dialog(
+            kinds[kind], directory=folder, save_filename=name,
+            file_types=() if kind == "folder" else ("Config files (*.cfg)", "All files (*.*)"))
+        # a path or a sequence of them, depending on the system
+        return chosen if chosen is None or isinstance(chosen, str) else next(iter(chosen), None)
+
+    app.dialog = dialog
+
     def serve() -> None:
         app.serve_forever()  # returns on the page's Quit button, or below
         if not closed.is_set():

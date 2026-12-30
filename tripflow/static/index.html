@@ -65,6 +65,7 @@
   .field.set label button { visibility: visible; }
   .row { display: flex; gap: 6px; }
   .row > :is(input, select) { flex: 1; width: 100%; min-width: 0; }
+  .names { margin: 0; padding-left: 18px; font-size: 13px; overflow-wrap: anywhere; }
   .stops { display: grid; grid-template-columns: auto minmax(0, 2fr) minmax(0, 1fr) auto; gap: 4px 6px;
            align-items: center; }
   .stops input { width: 100%; min-width: 0; }
@@ -237,10 +238,13 @@ async function api(path, body) {
 }
 
 // `open` remembers which trips and themes are unfolded, as "section/name"
-const state = { fileManager: null, more: false, defaultMode: "", spec: null, configs: [], values: {}, loaded: "", tab: "trips", dirty: false, open: new Set(), quit: false };
+const state = { dialogs: false, fileManager: null, more: false, defaultMode: "", spec: null, configs: [], values: {}, loaded: "", tab: "trips", dirty: false, open: new Set(), quit: false };
 const NEW_NAME = "tripflow.cfg";  // what an unsaved config is run as
 // selects whose choices are the names of user-editable subsections
 const CHOICES = { "appearance.theme": "themes", "trips.active": "trips" };
+
+// What the page calls a section of the specs, where not by its name
+const TABS = { general: "output" };
 
 // What the page calls the keys of the specs; a key that isn't here keeps its name.
 const NAMES = {
@@ -259,7 +263,7 @@ const NAMES = {
 // what an empty field means, where the spec has no default to show
 const UNSET = { color: "from theme", zoom: "automatic", title: "no title" };
 // shown at once; the other settings of a tab wait under "More options"
-const BASIC = new Set(["output", "theme", "tiles", "projection", "title", "show_progress", "show_context",
+const BASIC = new Set(["theme", "tiles", "projection", "title", "show_progress", "show_context",
                        "duration", "hold", "overview", "follow"]);
 
 function status(text, level = "") {
@@ -475,6 +479,63 @@ function sectionCards(path, title, spec, more) {
   return cards;
 }
 
+// general.output, one path or template in the file, edited as a folder and a name
+function outputCard(spec) {
+  const path = ["general", "output"];
+  const [, folder = "", file = ""] = (lookup(path) ?? "").match(/^(?:(.*)[\\/])?([^\\/]*)$/);
+  const root = (lookup(path) ?? "").startsWith("/") && !folder ? "/" : folder;
+  const input = (id, value, placeholder) => el("input", { id, type: "text", value, placeholder, spellcheck: false });
+  const where = input("general/folder", root, "next to the config file");
+  const name = input("general/output", file, spec.default);
+  const names = el("ul", { className: "names" });
+  const note = el("p", { className: "help" });
+
+  const preview = () => {
+    const trips = entryNames("trips");
+    const active = state.values.trips?.active;
+    const template = lookup(path) ?? spec.default;
+    const written = (trip) => template.replace(/\{\{|\}\}|\{(trip|trip_index)(?::0?(\d*)d)?\}/g, (found, key, width) =>
+      !key ? found[0] : key === "trip" ? trip : String(trips.indexOf(trip) + 1).padStart(Number(width) || 0, "0"));
+    const rendered = active ? [active] : trips;
+    names.replaceChildren(...(rendered.length ? rendered : ["trip"]).map((trip) => el("li", {}, written(trip))));
+    note.textContent = rendered.length > 1 && !/\{trip(_index)?[:}]/.test(template)
+      ? "Several trips are animated: put {trip} or {trip_index} in the name, so each gets its own file."
+      : "A preview image is a .png file; a quick draft adds _draft to the name.";
+  };
+  const update = () => {
+    const dir = where.value.replace(/(?<=.)[\\/]+$/, "");
+    const full = dir ? `${dir.replace(/[\\/]$/, "")}/${name.value || spec.default}` : name.value;
+    assign(path, full || undefined);
+    preview();
+  };
+  where.oninput = name.oninput = update;
+
+  const button = (text, action, title) => {
+    const b = el("button", { type: "button", textContent: text, title: title ?? "" });
+    b.onclick = guard(action);
+    return b;
+  };
+  const choose = state.dialogs ? [button("Choose…", async () => {
+    const chosen = await api("/api/dialog", { kind: "folder", config: state.loaded });
+    if (chosen.folder === undefined) return;
+    where.value = chosen.folder;
+    update();
+  })] : [];
+  const insert = (text, title) => button(`+ ${text}`, () => {
+    name.setRangeText(text, name.selectionStart, name.selectionEnd, "end");
+    if (!file && name.value === text) name.value = spec.default.replace(".", `_${text}.`);
+    update();
+  }, title);
+  const row = (text, id, ...content) => el("div", { className: "field wide" },
+    el("label", { htmlFor: id }, text), el("div", { className: "row" }, ...content));
+  preview();
+  return card("output", spec.help, el("div", { className: "fields" },
+    row("folder", where.id, where, ...choose),
+    row("file name (.mp4, .mov or .gif)", name.id, name,
+        insert("{trip}", "the trip's name"), insert("{trip_index}", "the trip's position")),
+    el("div", { className: "field wide" }, el("label", {}, "files of an animation"), names, note)));
+}
+
 function rename(section, from, to) {
   if (!to || to === from) return;
   if (entryNames(section).includes(to) || to in state.spec.sections[section].fields)
@@ -590,12 +651,13 @@ function render() {
     .sort((a, b) => (b === "trips") - (a === "trips"));
   if (!tabs.includes(state.tab)) state.tab = "trips";
   $("tabs").replaceChildren(...tabs.map((name) => {
-    const tab = el("button", { type: "button", role: "tab", "aria-selected": String(name === state.tab) }, name);
+    const tab = el("button", { type: "button", role: "tab", "aria-selected": String(name === state.tab) }, TABS[name] ?? name);
     if (name === "trips") tab.append(el("span", { className: "count" }, String(entryNames(name).length)));
     tab.onclick = () => { state.tab = name; render(); };
     return tab;
   }));
   const spec = sections[state.tab];
+  if (state.tab === "general") return $("form").replaceChildren(outputCard(spec.fields.output));
   if ("__many__" in spec.sections) return $("form").replaceChildren(...collectionCards(state.tab, spec));
   const cards = (more) => [...sectionCards([state.tab], state.tab, spec, more),
     ...(state.tab === "appearance" ? sectionCards(["routing"], "routing", sections.routing, more) : [])];
@@ -637,6 +699,29 @@ async function browse(folder) {
     ...(found.parent ? [entry("↑ parent folder", () => browse(found.parent))] : []),
     ...found.configs.map((name) => entry(`📄 ${name}`, () => openFrom(found.folder, name))),
     ...found.folders.map((sub) => entry(`📁 ${sub.name}`, () => browse(sub.path))));
+}
+
+// Open: the dialog of the system in the application, else the page's own
+async function chooseConfig() {
+  if (!state.dialogs) {
+    await browse();
+    return $("browser").showModal();
+  }
+  const chosen = await api("/api/dialog", { kind: "open", config: state.loaded });
+  if (chosen.name) await openFrom(chosen.folder, chosen.name);
+}
+
+async function saveAs() {
+  if (!state.dialogs) return askName();
+  const { folder, name, exists } = await api("/api/dialog", { kind: "save", config: state.loaded || NEW_NAME });
+  if (!name || (exists && !confirm(`Overwrite ${name}?`))) return;
+  const saved = await api("/api/config", { folder, name, values: pruned() });
+  if (!document.title.endsWith(`— ${saved.workspace.split(/[\\/]/).at(-1)}`)) $("outputs").replaceChildren();
+  setTitle(saved.workspace);
+  Object.assign(state, { configs: saved.configs, loaded: saved.name, dirty: false });
+  if (!state.configs.includes(saved.name)) state.configs.push(saved.name);  // deeper than listed
+  fillPicker();
+  status("saved");
 }
 
 async function openFrom(folder, name) {
@@ -688,7 +773,7 @@ async function open(name) {
 }
 
 async function save(name = state.loaded) {
-  if (!name) return askName();
+  if (!name) return saveAs();
   // nothing edited: leave the file exactly as its author wrote it
   if (!state.dirty && name === state.loaded) return status("saved");
   if (name !== state.loaded && state.configs.includes(name) && !confirm(`Overwrite ${name}?`)) return;
@@ -818,11 +903,8 @@ addEventListener("click", (e) => {
 });
 addEventListener("keydown", (e) => { if (e.key === "Escape") fileMenu.open = false; });
 $("save").onclick = guard(() => save());
-$("save-as").onclick = askName;
-$("browse").onclick = guard(async () => {
-  await browse();
-  $("browser").showModal();
-});
+$("save-as").onclick = guard(saveAs);
+$("browse").onclick = guard(chooseConfig);
 $("folder").onkeydown = (e) => {
   if (e.key === "Enter") { e.preventDefault(); guard(() => browse($("folder").value))(); }
 };
@@ -861,7 +943,8 @@ addEventListener("beforeunload", (e) => { if (state.dirty) e.preventDefault(); }
 
 guard(async () => {
   const init = await api("/api/init");
-  Object.assign(state, { spec: init.spec, configs: init.configs, fileManager: init.file_manager });
+  Object.assign(state, { spec: init.spec, configs: init.configs, fileManager: init.file_manager,
+                         dialogs: init.dialogs });
   setTitle(init.workspace);
   if (init.open && !init.configs.includes(init.open)) state.configs.push(init.open);  // deeper than listed
   const first = init.open || (init.configs.includes("tripflow.cfg") ? "tripflow.cfg" : init.configs[0]);

@@ -22,6 +22,9 @@ iterate over it. Errors meant for the user, such as an invalid config or an
 unknown address, are raised as `SystemExit`: catch it if your program must go on.
 Messages go to the standard `logging` module.
 
+A relative output is written next to `config_path`, or in the current folder
+without one.
+
 A config can also be built in memory, by giving `load_config` a dictionary shaped
 like the file.
 

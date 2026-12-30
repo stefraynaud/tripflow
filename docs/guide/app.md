@@ -43,7 +43,7 @@ A run uses what is on screen, saved or not.
 
 ## Settings
 
-The **General**, **Appearance** and **Timing** tabs hold everything a config can
+The **Output**, **Appearance** and **Timing** tabs hold everything a config can
 set. The usual settings are shown and the others wait under **More options**.
 
 ```{image} ../_static/img/options.webp
@@ -88,10 +88,11 @@ on an error.
 A *config* is the file that holds your trips and settings. The application works
 in the `Documents/tripflow` folder, and starts it with an example,
 `tripflow.cfg`. Videos and images are written next to the config, unless
-**General → output file** says otherwise.
+the **Output** tab says otherwise: choose a folder, give the files a name, and
+see the names they will get. Missing folders are created.
 
 The list at the top offers the configs of the folder and its direct subfolders.
-**File → Open…** picks one anywhere on the disk, **Save** (Ctrl+S, ⌘S on a Mac)
+**File → Open…** picks one anywhere on the disk, with the dialog of the system, **Save** (Ctrl+S, ⌘S on a Mac)
 and **Save as…** write it.
 
 ## Settings of this computer
