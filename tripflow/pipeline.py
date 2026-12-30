@@ -51,6 +51,7 @@ def render_trip(settings, output_template: str, trips: dict[str, Trip], active_n
     """Geocode, route and render one trip, the other trips being drawn as
     context. Returns the written file, or None on a dry run.
 
+    A relative output path starts at the folder of `config_path`, if given.
     A snapshot turns a video/gif output path into a .png one, unless
     keep_output_suffix says the caller chose that path on purpose. A draft is
     rendered faster, small and jerky, next to the real output (name_draft)."""
@@ -64,6 +65,8 @@ def render_trip(settings, output_template: str, trips: dict[str, Trip], active_n
         output = output_template.format(trip=active_trip.name, trip_index=trip_index)
     except (KeyError, IndexError, ValueError) as exc:
         raise SystemExit(f"invalid --output/output template {output_template!r}: {exc}") from None
+    if config_path is not None:  # a relative output goes next to the config
+        output = str(config_path.parent / output)
     settings = copy.copy(settings)
     settings.output = output
     if draft:
@@ -142,6 +145,7 @@ def render_trip(settings, output_template: str, trips: dict[str, Trip], active_n
     if dry_run:
         return None
 
+    Path(settings.output).parent.mkdir(parents=True, exist_ok=True)
     if snapshot:
         if not keep_output_suffix and Path(settings.output).suffix.lower() in (".mp4", ".mov", ".gif"):
             settings.output = str(Path(settings.output).with_suffix(".png"))

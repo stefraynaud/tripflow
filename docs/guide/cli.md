@@ -23,7 +23,8 @@ also takes a format such as `{trip_index:02d}`.
 ## Choosing the kind of output
 
 The suffix of `-o` picks the format: `.mp4` or `.mov` (need
-{ref}`ffmpeg <ffmpeg>`) or `.gif`. Relative paths start in the current folder.
+{ref}`ffmpeg <ffmpeg>`) or `.gif`. A relative `-o` path starts in the current folder; without `-o`, files are
+written next to the config.
 
 | Flag | Result |
 |---|---|

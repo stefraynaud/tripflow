@@ -19,6 +19,7 @@ rendering through tripflow.pipeline."""
 
 from __future__ import annotations
 
+import contextlib
 import importlib.resources
 import json
 import logging
@@ -33,6 +34,7 @@ import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Callable
 from urllib.parse import parse_qs, urlsplit
 
 from .config import (describe_configspec, load_config, read_config_values, read_user_settings,
@@ -140,6 +142,54 @@ class App(ThreadingHTTPServer):
         self.job: Job | None = None
         self.job_count = 0
         self.lock = threading.Lock()
+        # the desktop application's dialogs of the system: (kind, folder, file name)
+        # to the chosen path, or None. A browser can't tell a page where a file is.
+        self.dialog: Callable[[str, str, str], str | None] | None = None
+
+    def pick(self, kind: str, config: str) -> dict:
+        """Let the user choose, starting from the folder of `config`: a config to
+        "open" or to "save", or the "folder" of the outputs."""
+        if self.dialog is None:
+            raise SystemExit("no file dialog here")
+        base = self.config_path(config).parent if config else self.workspace
+        chosen = self.dialog(kind, str(base), Path(config).name if kind == "save" else "")
+        if not chosen:
+            return {}
+        path = Path(chosen)
+        if kind == "folder":
+            if path.resolve().is_relative_to(base.resolve()):
+                path = path.resolve().relative_to(base.resolve())
+            text = "" if path == Path(".") else path.as_posix()
+            return {"folder": text.replace("{", "{{").replace("}", "}}")}  # the output is a template
+        if path.suffix == ".cfg":
+            return {"folder": str(path.parent), "name": path.name}
+        if kind == "open":
+            raise SystemExit(f"not a config file: {path}")
+        path = path.with_name(path.name + ".cfg")
+        # the dialog asked about the name as typed, not about this one
+        return {"folder": str(path.parent), "name": path.name, "exists": path.exists()}
+
+    def save_config(self, values: dict, name: str, folder: str | None) -> dict:
+        """Write a config: `name` in the workspace, or a file of `folder`, which
+        becomes the workspace if it is outside."""
+        if folder is None:
+            write_config(values, self.config_path(name))
+        else:
+            path = Path(folder).resolve() / name
+            if Path(name).name != name or path.suffix != ".cfg":
+                raise SystemExit(f"not a config file name: {name}")
+            if path.is_relative_to(self.workspace):
+                name = path.relative_to(self.workspace).as_posix()
+                write_config(values, self.config_path(name))
+            else:
+                self.check_idle()
+                write_config(values, path)
+                self.open_config(folder, name)
+        return {"configs": self.configs(), "name": name, "workspace": str(self.workspace)}
+
+    def check_idle(self) -> None:
+        if self.job and self.job.poll():
+            raise SystemExit("wait for the run to finish, or cancel it, before changing folder")
 
     def config_path(self, name: str) -> Path:
         # symlinks are deliberately not followed: a config linked from elsewhere
@@ -162,8 +212,7 @@ class App(ThreadingHTTPServer):
 
     def open_config(self, folder: str, name: str) -> None:
         """Move to the folder of a config, where its relative paths start."""
-        if self.job and self.job.poll():
-            raise SystemExit("wait for the run to finish, or cancel it, before changing folder")
+        self.check_idle()
         path = Path(folder).resolve()
         if Path(name).name != name or not name.endswith(".cfg") or not (path / name).is_file():
             raise SystemExit(f"no such config file: {path / name}")
@@ -217,11 +266,11 @@ class Handler(BaseHTTPRequestHandler):
         return (self.headers.get_content_type() == "application/json"
                 and (origin is None or urlsplit(origin).netloc in hosts))
 
-    def _dispatch(self, route):
+    def _dispatch(self, route, lock: bool = True):
         if not self._trusted():
             return self._json({"error": "forbidden"}, 403)
         try:
-            with self.server.lock:
+            with self.server.lock if lock else contextlib.nullcontext():
                 reply = route()
         except (Exception, SystemExit) as exc:  # noqa: BLE001 - reported to the browser
             return self._json({"error": str(exc)}, 400)
@@ -242,7 +291,8 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/init":
                 return {"spec": describe_configspec(), "configs": app.configs(),
                         "workspace": str(app.workspace), "job": app.job and app.job.id,
-                        "open": app.initial_config, "file_manager": FILE_MANAGER}
+                        "open": app.initial_config, "file_manager": FILE_MANAGER,
+                        "dialogs": app.dialog is not None}
             if url.path == "/api/browse":
                 return app.browse(query.get("folder"))
             if url.path == "/api/config":
@@ -264,8 +314,9 @@ class Handler(BaseHTTPRequestHandler):
         def route():
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
             if path == "/api/config":
-                write_config(body["values"], app.config_path(body["name"]))
-                return {"configs": app.configs()}
+                return app.save_config(body["values"], body["name"], body.get("folder"))
+            if path == "/api/dialog":
+                return app.pick(body["kind"], body.get("config", ""))
             if path == "/api/open":
                 app.open_config(body["folder"], body["name"])
                 return {"configs": app.configs(), "workspace": str(app.workspace)}
@@ -301,7 +352,8 @@ class Handler(BaseHTTPRequestHandler):
                 return None
             raise SystemExit("not found")
 
-        self._dispatch(route)
+        # a dialog waits for the user: the page's other requests must not
+        self._dispatch(route, lock=path != "/api/dialog")
 
     def _send_output(self, path: str):
         """Serve a file written by the current run, with the byte-range

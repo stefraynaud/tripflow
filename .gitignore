@@ -193,6 +193,11 @@ cython_debug/
 /*.mov
 /*.gif
 /*.png
+# rendered next to the example configs
+/examples/*.mp4
+/examples/*.mov
+/examples/*.gif
+/examples/*.png
 
 # Personal working directory (trip configs, caches, rendered output)
 /my/

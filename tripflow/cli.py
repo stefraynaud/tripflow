@@ -18,6 +18,7 @@ import argparse
 import importlib.resources
 import logging
 import multiprocessing
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -79,7 +80,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="the .cfg file (configobj/INI syntax) describing the trips; required, except with "
                         "--web, where it may also be a folder, or be left out to choose in the page")
     p.add_argument("-o", "--output", dest="output", default=None,
-                    help="output video/gif path (.mp4, .mov, .gif) [config: general.output]. "
+                    help="output video/gif path (.mp4, .mov, .gif), from the current folder [config: general.output, "
+                         "from the folder of CONFIG]. "
                          "May contain {trip} (the active trip's name) and/or {trip_index} (its 1-based "
                          "position among the configured trips, e.g. {trip_index:02d}), "
                          "e.g. -o 'out_{trip}.mp4'. Required when rendering every trip (no --trip and "
@@ -244,6 +246,11 @@ def main(argv: list[str] | None = None) -> None:
         raise SystemExit("which config file? usage: tripflow CONFIG (or tripflow --web to choose in the browser)")
 
     cfg = load_config(args.config)
+    if args.output is not None:
+        # typed in a terminal, -o starts in the current folder, not the config's;
+        # that folder's braces are not part of the template
+        here = os.getcwd().replace("{", "{{").replace("}", "}}")
+        args.output = os.path.join(here, args.output)
     apply_cli_overrides(cfg, args)
 
     outputs = run(cfg, config_path=args.config, geocode_cache=args.geocode_cache, snapshot=args.snapshot,
