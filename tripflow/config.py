@@ -179,6 +179,8 @@ def load_config(source: Path | Mapping | None) -> ConfigObj:
         cfg.setdefault(section, {})
         for key, value in values.items():
             cfg[section].setdefault(key, value)
+    # validation fills in the defaults: note first whether a theme was asked for
+    cfg.theme_chosen = "theme" in cfg.get("appearance", {})
     validator = Validator()
     result = cfg.validate(validator, copy=True, preserve_errors=True)
     if result is not True:
@@ -272,6 +274,8 @@ def describe_configspec() -> dict:
 
 def apply_cli_overrides(cfg: ConfigObj, args) -> None:
     profile = getattr(args, "profile", None)
+    if getattr(args, "theme", None):
+        cfg.theme_chosen = True
     if profile and not getattr(args, "mode", None):
         cfg["routing"]["mode"] = profile
     if getattr(args, "osrm_url", None):  # asked for: used whatever the mode
@@ -317,6 +321,7 @@ def build_settings(cfg: ConfigObj) -> SimpleNamespace:
     if theme_colors["point"] == "inherit":
         theme_colors["point"] = theme_colors["trail"]
     values["theme_colors"] = theme_colors
+    values["theme_chosen"] = cfg.theme_chosen
     return SimpleNamespace(**values)
 
 

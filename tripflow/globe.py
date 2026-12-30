@@ -25,7 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 
 from .model import Route, Step
-from .render import (add_progress_text, add_title, draw_trail_shadow, format_progress,
+from .render import (add_credit, add_progress_text, add_title, draw_trail_shadow, format_progress,
                      label_text_for, make_tiler, save_animation, spherical_center)
 
 logger = logging.getLogger(__name__)
@@ -200,6 +200,7 @@ def make_globe_animation(route: Route, steps: list[Step], schedule: np.ndarray, 
     ax.set_ylim(-half_y, half_y)
     ax.set_aspect("auto")
     add_title(fig, settings)
+    add_credit(fig, settings)
 
     def line(**style):
         return ax.plot([], [], solid_capstyle="round", **style)[0]

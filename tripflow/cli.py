@@ -152,8 +152,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     g.add_argument("--theme", dest="theme", default=None,
                     help="name of a [themes] subsection [config: appearance.theme] "
                          "(built-in: light, dark, satellite; define your own in the config)")
-    g.add_argument("--tiles", dest="tiles", choices=["osm", "satellite", "none"], default=None,
-                    help="basemap tile source, or 'none' for a plain vector basemap (no network needed)")
+    g.add_argument("--tiles", dest="tiles", choices=["auto", "osm", "bluemarble", "satellite", "none"], default=None,
+                    help="basemap tile source, 'none' for a plain vector basemap (no network needed), or 'auto' for Blue Marble on flights and OpenStreetMap otherwise")
     g.add_argument("--projection", dest="projection",
                     choices=["mercator", "orthographic", "azimuthal", "auto"], default=None,
                     help="map projection; 'auto' shows long trips on a globe [config: appearance.projection]")

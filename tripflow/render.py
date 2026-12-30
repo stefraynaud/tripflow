@@ -32,9 +32,30 @@ MERCATOR_MAX_LAT = 85.0511
 # be shown on a globe, and beyond which one hemisphere can't hold them
 AUTO_GLOBE_DEG = 20.0
 AUTO_AZIMUTHAL_DEG = 80.0
-# tile water colors, to fill the caps the tiles don't cover
 TILE_RETRY_DELAYS = (0.5, 2.0)  # seconds before the second and third attempts
-TILE_WATER = {"osm": "#aad3df", "satellite": "#2d4075"}
+# colors of the tiles' northern (sea) and southern (ice) edges, to fill the caps
+# they don't cover
+# trail of a map on Blue Marble when no theme is chosen: the default violet
+# hardly shows on it
+BLUEMARBLE_TRAIL = "#ffd166"
+# trail of a map on Blue Marble when no theme is chosen: the default violet
+# hardly shows on it
+BLUEMARBLE_TRAIL = "#ffd166"
+# NASA's Blue Marble imagery, about 500 m a pixel: nothing finer than this zoom
+BLUEMARBLE_MAX_ZOOM = 8
+BLUEMARBLE_URL = ("https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/BlueMarble_ShadedRelief_Bathymetry/"
+                  "default/GoogleMapsCompatible_Level8/{z}/{y}/{x}.jpg")
+# "auto" tiles: stops (degrees from their middle) and camera window (km) below
+# which Blue Marble would be blurry
+AUTO_BLUEMARBLE_DEG = 3.0
+AUTO_BLUEMARBLE_WINDOW_KM = 1000.0
+# who to credit on the map; the plain basemap (Natural Earth) asks for none
+TILE_CREDITS = {"osm": "© OpenStreetMap contributors", "bluemarble": "Imagery: NASA Blue Marble",
+                "satellite": "Imagery © Google"}
+TILE_CAPS = {"bluemarble": ("#0e254e", "#e8e9ea"), "osm": ("#aad3df", "#f2efe9"), "satellite": ("#2d4075", "#bdbece")}
+# limits of the basemap loaded for a moving camera
+MAX_VIEW_TILES = 400
+MAX_REGRID_PIXELS = 4096
 
 
 def resolve_ffmpeg() -> str | None:
@@ -182,6 +203,15 @@ def add_title(fig, settings) -> None:
                   bbox=dict(boxstyle="round,pad=0.4", fc=theme["label_bg"], ec="none", alpha=0.85))
 
 
+def add_credit(fig, settings) -> None:
+    """Who the basemap comes from, small in the lower left corner."""
+    if settings.tiles:
+        theme = settings.theme_colors
+        fig.text(0.006, 0.008, TILE_CREDITS[settings.tiles], ha="left", va="bottom", fontsize=6,
+                 color=theme["label_fg"], zorder=10,
+                 bbox=dict(boxstyle="square,pad=0.2", fc=theme["label_bg"], ec="none", alpha=0.6))
+
+
 def add_progress_text(fig, settings):
     """The empty distance readout, or None if it is turned off."""
     theme = settings.theme_colors
@@ -217,12 +247,34 @@ def save_animation(anim, fig, settings, n_frames: int, progress=None) -> None:
     plt.close(fig)
 
 
+def choose_tiles(requested: str | None, modes, lon, lat, window_km: float | None = None) -> str | None:
+    """The basemap of these trips: `requested`, unless it is "auto": Blue Marble
+    for flights seen from far enough, else street tiles. `window_km` is the width
+    of the view of a camera that follows."""
+    if requested != "auto":
+        return requested
+    far = spherical_center(lon, lat)[2] >= AUTO_BLUEMARBLE_DEG
+    wide = window_km is None or window_km >= AUTO_BLUEMARBLE_WINDOW_KM
+    return "bluemarble" if far and wide and all(mode == "flight" for mode in modes) else "osm"
+
+
+def tile_zoom(source: str, zoom: int) -> int:
+    """`zoom`, or the deepest one the source has."""
+    return min(zoom, BLUEMARBLE_MAX_ZOOM) if source == "bluemarble" else zoom
+
+
 def make_tiler(source: str):
-    """The cartopy tile source of "osm" or "satellite", trying again when the
-    network drops a tile."""
+    """The cartopy tile source of "osm", "satellite" or "bluemarble", trying again
+    when the network drops a tile."""
     from cartopy.io.img_tiles import GoogleTiles, OSM
 
-    tiler = OSM() if source == "osm" else GoogleTiles(style="satellite")
+    class BlueMarble(GoogleTiles):
+        def _image_url(self, tile):
+            x, y, z = tile
+            return BLUEMARBLE_URL.format(x=x, y=y, z=z)
+
+    sources = {"osm": OSM, "satellite": lambda: GoogleTiles(style="satellite"), "bluemarble": BlueMarble}
+    tiler = sources[source]()
     fetch = tiler.get_image
 
     def get_image(tile):
@@ -251,10 +303,96 @@ def _detail_layer(ax, route: Route, view, settings, aspect: float):
     zoom = settings.zoom
     if zoom is None:
         zoom = auto_zoom(compute_extent([route], settings.padding), settings.figsize[0] * settings.dpi / 3)
+    zoom = tile_zoom(settings.tiles, zoom)
     x0, x1, y0, y1 = view
     logger.info("zoomed basemap zoom level: %d", zoom)
     image, extent, origin = tiler.image_for_domain(box(x0, y0, x1, y1), zoom)
     return ax.imshow(image, extent=extent, origin=origin, transform=ax.projection, alpha=0.0, zorder=0.5)
+
+
+def _fill_caps(ax, source: str, width: int) -> None:
+    """Paint the poles, which the tiles don't reach, under a basemap that is not
+    in their projection. Covers the whole world, so that the view can move."""
+    import cartopy.crs as ccrs
+    from matplotlib.colors import to_rgba
+
+    x0, x1 = ax.projection.x_limits
+    y0, y1 = ax.projection.y_limits
+    # pixels as fine as those of the frame, within reason for a zoomed one
+    view_width = np.ptp(ax.get_xlim())
+    size = int(np.clip(width * (x1 - x0) / view_width, width, 4096))
+    step = (x1 - x0) / size
+    x, y = np.meshgrid(np.arange(x0 + step / 2, x1, step), np.arange(y0 + step / 2, y1, step))
+    lat = ccrs.PlateCarree(globe=ax.projection.globe).transform_points(ax.projection, x, y)[..., 1]
+
+    image = np.zeros((*lat.shape, 4), dtype=np.uint8)  # transparent elsewhere
+    edge = MERCATOR_MAX_LAT - 0.2  # reach under the tiles, to leave no seam
+    north, south = TILE_CAPS[source]
+    image[(lat > edge) & (lat <= 90)] = np.multiply(to_rgba(north), 255).round()
+    image[(lat < -edge) & (lat >= -90)] = np.multiply(to_rgba(south), 255).round()
+    xlim, ylim = ax.get_xlim(), ax.get_ylim()
+    ax.imshow(image, extent=(x0, x1, y0, y1), origin="lower", transform=ax.projection,
+              interpolation="nearest", zorder=-1)
+    ax.set_xlim(xlim)
+    ax.set_ylim(ylim)
+
+
+def _load_basemap(ax, fig, views: list, width: int) -> None:
+    """Fetch the tiles for everything the camera will show. Cartopy only does it
+    once, for what is on screen at the first draw, so that is made to hold all
+    of `views`, the (x0, x1, y0, y1) extents to come."""
+    if not ax.img_factories:
+        return
+    shown = (*ax.get_xlim(), *ax.get_ylim())
+    boxes = np.array([shown, *views])
+    boxes = boxes[np.isfinite(boxes).all(axis=1)]
+    x0, y0 = boxes[:, 0].min(), boxes[:, 2].min()
+    x1, y1 = boxes[:, 1].max(), boxes[:, 3].max()
+
+    factory = ax.img_factories[0]
+    tiler, (zoom,), options = factory
+    # a camera window much wider than the trip would need thousands of tiles
+    tile = np.ptp(tiler.crs.x_limits) / 2 ** zoom
+    while zoom > 2 and (x1 - x0) * (y1 - y0) / tile ** 2 > MAX_VIEW_TILES:
+        zoom, tile = zoom - 1, tile * 2
+    factory[1] = (zoom,)
+    if "regrid_shape" in options:  # as fine as the narrowest view needs
+        pixel = (boxes[:, 1] - boxes[:, 0]).min() / width
+        shape = np.array([x1 - x0, y1 - y0]) / pixel
+        shape *= min(1.0, MAX_REGRID_PIXELS / shape.max())
+        options["regrid_shape"] = tuple(int(n) for n in np.ceil(shape))
+
+    ax.set_xlim(x0, x1)
+    ax.set_ylim(y0, y1)
+    fig.canvas.draw()
+    ax.set_xlim(shown[:2])
+    ax.set_ylim(shown[2:])
+
+
+def _cropper(images: list):
+    """A function cutting large basemap images down to the view about to be
+    drawn: otherwise every frame resamples all of them."""
+    full = [(image, image.get_array(), image.get_extent()) for image in images]
+
+    def span(low, high, start, end, size):
+        """Indices of the pixels from `low` to `high`, among `size` covering
+        `start` to `end`, with a margin for the interpolation."""
+        a, b = sorted((v - start) / (end - start) * size for v in (low, high))
+        a = int(np.clip(np.floor(a) - 2, 0, size - 1))
+        return a, int(np.clip(np.ceil(b) + 2, a + 1, size))
+
+    def crop(x0, x1, y0, y1):
+        for image, data, (left, right, bottom, top) in full:
+            rows, cols = data.shape[:2]
+            first_y, last_y = (bottom, top) if image.origin == "lower" else (top, bottom)
+            c0, c1 = span(x0, x1, left, right, cols)
+            r0, r1 = span(y0, y1, first_y, last_y, rows)
+            dx, dy = (right - left) / cols, (last_y - first_y) / rows
+            ys = (first_y + r0 * dy, first_y + r1 * dy)
+            image.set_data(data[r0:r1, c0:c1])
+            image.set_extent((left + c0 * dx, left + c1 * dx, min(ys), max(ys)))
+
+    return crop
 
 
 def _setup_map(route: Route, context: list[tuple[Route, str]], settings):
@@ -307,11 +445,12 @@ def _setup_map(route: Route, context: list[tuple[Route, str]], settings):
         # readable labels.
         target_px = settings.figsize[0] * settings.dpi / 3
         zoom = settings.zoom if settings.zoom is not None else auto_zoom(extent, target_px)
+        zoom = tile_zoom(settings.tiles, zoom)
         logger.info("basemap zoom level: %d", zoom)
         if projection == "mercator":
             ax.add_image(tiler, zoom)
         else:
-            ax.patch.set_facecolor(TILE_WATER[settings.tiles])
+            _fill_caps(ax, settings.tiles, int(settings.figsize[0] * settings.dpi))
             # resample on a grid as fine as the output, not cartopy's coarse default
             ax.add_image(tiler, min(zoom, 6), regrid_shape=int(settings.figsize[0] * settings.dpi))
     else:
@@ -338,6 +477,7 @@ def _setup_map(route: Route, context: list[tuple[Route, str]], settings):
                 alpha=0.5, transform=proj, zorder=2)
 
     add_title(fig, settings)
+    add_credit(fig, settings)
 
     return fig, ax, proj, axes_proj, theme, fig_aspect
 
@@ -466,7 +606,7 @@ def make_animation(route: Route, steps: list[Step], schedule: np.ndarray, settin
 
     n_frames = len(schedule)
 
-    detail = None
+    detail = crop = None
     if views is not None:
         overview = (*ax.get_xlim(), *ax.get_ylim())
         if settings.follow:
@@ -479,6 +619,16 @@ def make_animation(route: Route, steps: list[Step], schedule: np.ndarray, settin
             detail = _detail_layer(ax, route, target, settings, fig_aspect)
         ax.set_xlim(overview[:2])
         ax.set_ylim(overview[2:])
+
+    if settings.follow or views is not None:
+        if settings.follow:
+            ahead = [follow_extent(ax, lon, lat, settings.follow_window_km, fig_aspect)
+                     for lon, lat in zip(np.interp(schedule, route.cumdist_km, route.lon),
+                                         np.interp(schedule, route.cumdist_km, route.lat))]
+        else:
+            ahead = [target]
+        _load_basemap(ax, fig, ahead, int(settings.figsize[0] * settings.dpi))
+        crop = _cropper([image for image in ax.images if image is not detail])
 
     def update(frame_idx: int):
         km = schedule[frame_idx]
@@ -506,6 +656,7 @@ def make_animation(route: Route, steps: list[Step], schedule: np.ndarray, settin
                     detail.set_alpha(views[frame_idx])
             x0, x1, y0, y1 = view
             if np.isfinite([x0, x1, y0, y1]).all():  # not behind an orthographic globe
+                crop(x0, x1, y0, y1)
                 ax.set_xlim(x0, x1)
                 ax.set_ylim(y0, y1)
 

@@ -28,7 +28,8 @@ from .config import build_settings, collect_trips
 from .geocode import geocode_steps, trip_cache_path
 from .globe import make_globe_animation
 from .model import Step, Trip
-from .render import AUTO_AZIMUTHAL_DEG, choose_projection, make_animation, make_snapshot, spherical_center
+from .render import (AUTO_AZIMUTHAL_DEG, BLUEMARBLE_TRAIL, choose_projection, choose_tiles, make_animation,
+                     make_snapshot, spherical_center)
 from .routing import add_overviews, build_route, build_timeline
 
 logger = logging.getLogger(__name__)
@@ -70,8 +71,6 @@ def render_trip(settings, output_template: str, trips: dict[str, Trip], active_n
         settings.fps = min(settings.fps, DRAFT_FPS)
         path = Path(output)
         settings.output = str(path.with_name(f"{path.stem}_draft{path.suffix}"))
-    if active_trip.color:
-        settings.theme_colors = {**settings.theme_colors, "trail": active_trip.color, "point": active_trip.color}
 
     def locate(trip: Trip, cache_override: Path | None = None) -> list[Step]:
         cache = cache_override or trip_cache_path(config_path, trip.name)
@@ -91,6 +90,15 @@ def render_trip(settings, output_template: str, trips: dict[str, Trip], active_n
         settings.projection = choose_projection(requested, [s.lon for s in active_steps],
                                                 [s.lat for s in active_steps], animated=True)
     logger.info("map projection: %s", settings.projection)
+    shown = [active_trip, *(context_trips if settings.show_context else [])]
+    settings.tiles = choose_tiles(settings.tiles, [t.mode or settings.mode for t in shown], lon, lat,
+                                  settings.follow_window_km if settings.follow and not snapshot else None)
+    logger.info("basemap: %s", settings.tiles or "none")
+    # a trail set in the theme, even in the default one, is left alone
+    if settings.tiles == "bluemarble" and not settings.theme_chosen and settings.theme_colors["trail"] == "darkviolet":
+        settings.theme_colors = {**settings.theme_colors, "trail": BLUEMARBLE_TRAIL, "point": BLUEMARBLE_TRAIL}
+    if active_trip.color:
+        settings.theme_colors = {**settings.theme_colors, "trail": active_trip.color, "point": active_trip.color}
 
     def route_of(trip: Trip, steps: list[Step]):
         return build_route(steps, trip.mode or settings.mode,
