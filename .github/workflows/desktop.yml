@@ -86,6 +86,7 @@ jobs:
         with:
           path: archives
           merge-multiple: true
+          skip-decompress: true  # the release publishes the zips themselves
       # the release already exists when it was created, with its tag, on the site
       - name: Publish
         run: |
