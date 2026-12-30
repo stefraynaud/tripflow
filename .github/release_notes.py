@@ -16,3 +16,9 @@ text = "\n".join(notes).strip()
 if not text:
     sys.exit(f"CHANGES.md has no section '## {version}'")
 print(text)
+print("""
+---
+
+The applications include [ffmpeg](https://ffmpeg.org/), a separate program under
+the GNU General Public License. Its license, where the executables come from and
+how to get their source code are in the `ffmpeg-*.txt` files below.""")

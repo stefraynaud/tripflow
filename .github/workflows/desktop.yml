@@ -91,10 +91,10 @@ jobs:
         run: |
           python3 .github/release_notes.py "${{ needs.version.outputs.version }}" > notes.md
           if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" archives/*.zip --clobber
+            gh release upload "$GITHUB_REF_NAME" archives/*.zip packaging/ffmpeg/*.txt --clobber
             gh release edit "$GITHUB_REF_NAME" --notes-file notes.md
           else
-            gh release create "$GITHUB_REF_NAME" archives/*.zip --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag
+            gh release create "$GITHUB_REF_NAME" archives/*.zip packaging/ffmpeg/*.txt --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag
           fi
         env:
           GH_TOKEN: ${{ github.token }}
