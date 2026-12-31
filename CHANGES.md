@@ -2,6 +2,8 @@
 
 ## 2026.12.3
 
+- A stop can be written as coordinates in decimal degrees, `48.8584, 2.2945`.
+- OpenStreetMap and Blue Marble tiles are kept on disk and used again.
 - Maps are drawn on a globe by default, short road trips included, with sharper
   imagery where the view comes close. `mercator` still gives the flat map.
 - When zooming from an overview, every trip opens on the same one.

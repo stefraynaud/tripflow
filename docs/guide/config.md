@@ -37,7 +37,9 @@ Each `[[name]]` under `[trips]` is a trip:
 ```
 
 A trip needs at least two stops, one `address = label` per line. The label is
-optional, and an address can appear more than once.
+optional, and an address can appear more than once. A stop can also be written
+as coordinates, latitude then longitude in decimal degrees:
+`48.8584, 2.2945 = Paris`. It is used as is, without looking anything up.
 
 `active` under `[trips]` picks the trip to animate; the others are drawn still,
 in the background. Without it, each trip is rendered, several at a time
@@ -128,6 +130,13 @@ environment variable changes it. A config or a flag overrides these settings.
 [routing]
     mode = driving
 ```
+
+## Map tiles
+
+OpenStreetMap and Blue Marble tiles are kept in the cache folder of your computer
+(on macOS, `~/Library/Caches/tripflow/tiles`), for as long as their server says,
+and used again. The folder can be deleted at any time. Satellite imagery is
+downloaded at each run.
 
 (geocoding-cache)=
 ## Geocoding cache

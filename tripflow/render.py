@@ -16,12 +16,17 @@ from __future__ import annotations
 
 import io
 import logging
+import os
+import re
+import threading
 import shutil
 import sys
 import time
 from pathlib import Path
 
 import numpy as np
+import requests
+from platformdirs import user_cache_dir
 
 from .logo import LIGHT, NIGHT, TRAIL
 from .logo import save as save_logo
@@ -35,6 +40,8 @@ MERCATOR_MAX_LAT = 85.0511
 # be shown on a globe, and beyond which one hemisphere can't hold them
 AUTO_GLOBE_DEG = 20.0
 AUTO_AZIMUTHAL_DEG = 80.0
+# how long a tile is kept when its server doesn't say
+TILE_DAYS = 7
 TILE_RETRY_DELAYS = (0.5, 2.0)  # seconds before the second and third attempts
 # colors of the tiles' northern (sea) and southern (ice) edges, to fill the caps
 # they don't cover
@@ -314,6 +321,49 @@ def tile_zoom(source: str, zoom: int) -> int:
     return min(zoom, BLUEMARBLE_MAX_ZOOM) if source == "bluemarble" else zoom
 
 
+def tile_cache_dir() -> Path:
+    return Path(user_cache_dir("tripflow", appauthor=False)) / "tiles"
+
+
+def _cached_fetch(tiler, source: str):
+    """Like tiler.get_image, keeping the tiles on disk for as long as their
+    server says (else TILE_DAYS). The date of a file is when it expires."""
+    from PIL import Image
+
+    def get_image(tile):
+        x, y, z = tile
+        path = tile_cache_dir() / source / str(z) / str(x) / f"{y}.tile"
+        data = path.read_bytes() if path.exists() else None
+        if data is None or path.stat().st_mtime < time.time():
+            try:
+                response = requests.get(tiler._image_url(tile), headers={"User-Agent": "tripflow"},
+                                        timeout=30)
+                response.raise_for_status()
+            except requests.RequestException as exc:  # an expired copy will do
+                logger.debug("tile %s: %s", tile, exc)
+            else:
+                data = response.content
+                age = re.search(r"max-age=(\d+)", response.headers.get("Cache-Control", ""))
+                _keep(path, data, time.time() + (int(age[1]) if age else TILE_DAYS * 86400))
+        # the stand-in of cartopy for a tile it couldn't download
+        image = Image.open(io.BytesIO(data)) if data else Image.new("RGB", (256, 256), (250, 250, 250))
+        return image.convert(tiler.desired_tile_form), tiler.tileextent(tile), "lower"
+
+    return get_image
+
+
+def _keep(path: Path, data: bytes, expires: float) -> None:
+    """Write a tile; several threads and processes may be writing it."""
+    part = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        part.write_bytes(data)
+        os.utime(part, (time.time(), expires))
+        part.replace(path)
+    except OSError as exc:  # the map can be drawn without
+        logger.debug("tile not kept in %s: %s", path, exc)
+
+
 def make_tiler(source: str):
     """The cartopy tile source of "osm", "satellite" or "bluemarble", trying again
     when the network drops a tile."""
@@ -326,7 +376,8 @@ def make_tiler(source: str):
 
     sources = {"osm": OSM, "satellite": lambda: GoogleTiles(style="satellite"), "bluemarble": BlueMarble}
     tiler = sources[source]()
-    fetch = tiler.get_image
+    # the terms of Google don't allow keeping its imagery
+    fetch = tiler.get_image if source == "satellite" else _cached_fetch(tiler, source)
 
     def get_image(tile):
         for delay in TILE_RETRY_DELAYS:
