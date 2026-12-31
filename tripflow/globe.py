@@ -94,11 +94,11 @@ def view_bounds(looks, half_x: float, half_y: float) -> tuple[float, float, floa
 
 
 def detail_zoom(source: str, half_y: float, height: int, latitude: float) -> int:
-    """The tile zoom matching a view; street maps are drawn a level or two
-    under, so that their names remain readable."""
+    """The tile zoom matching a view; street maps are drawn up to twice their
+    size, so that their names remain readable."""
     pixels = height / 2 / half_y * 2 * np.pi * np.cos(np.radians(latitude))
     level = np.log2(pixels / 256.0)
-    zoom = int(np.floor(level)) - 1 if source == "osm" else int(np.ceil(level))
+    zoom = int(np.floor(level)) if source == "osm" else int(np.ceil(level))
     return tile_zoom(source, int(np.clip(zoom, 2, MAX_DETAIL_ZOOM)))
 
 
@@ -115,6 +115,29 @@ def _fetch_tiles(source: str, zoom: int, columns: range, rows: range) -> np.ndar
     with ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(fetch, [(c, r) for c in enumerate(columns) for r in enumerate(rows)]))
     return image
+
+
+def _sample(texture: np.ndarray, column, row, around: bool) -> np.ndarray:
+    """The colors of `texture` at fractional pixel positions, blended from the
+    four nearest pixels so that an enlarged map stays smooth. `around`: it goes
+    all around the world, its last column next to the first."""
+    height, width = texture.shape[:2]
+    column, row = column - 0.5, row - 0.5
+    left, top = np.floor(column), np.floor(row)
+    # weights in 256ths, to blend in integers
+    wx = ((column - left) * 256).astype(np.uint16)[:, None]
+    wy = ((row - top) * 256).astype(np.uint16)[:, None]
+    left, top = left.astype(np.int32), top.astype(np.int32)
+    x0, x1 = ((left % width, (left + 1) % width) if around
+              else (np.clip(left, 0, width - 1), np.clip(left + 1, 0, width - 1)))
+    above = np.clip(top, 0, height - 1) * width
+    below = np.clip(top + 1, 0, height - 1) * width
+    pixels = texture.reshape(-1, 3)
+
+    def blend(start):
+        return (pixels.take(start + x0, axis=0) * (256 - wx) + pixels.take(start + x1, axis=0) * wx) >> 8
+
+    return ((blend(above) * (256 - wy) + blend(below) * wy) >> 8).astype(np.uint8)
 
 
 def _mercator_v(lat):
@@ -193,9 +216,11 @@ class Globe:
             self.texture = vector_texture(theme)
         # [texture, (left, top, width, height), opacity], drawn in this order
         self.patches: list[list] = []
+        self._last: tuple = (None, None)  # the view and its image
 
     def frame(self, half_x: float, half_y: float) -> None:
         height, width = self.shape[:2]
+        self.half = half_x, half_y
         x = np.linspace(-half_x, half_x, width, dtype=np.float32)
         y = np.linspace(half_y, -half_y, height, dtype=np.float32)
         x, y = np.meshgrid(x, y)
@@ -204,34 +229,35 @@ class Globe:
         self.points = np.stack([x[self.inside], y[self.inside], np.sqrt(1.0 - rho2[self.inside])])
 
     def image(self, basis: np.ndarray) -> np.ndarray:
+        # a camera that stays still, as during a pause, shows the same earth
+        view = (basis.tobytes(), self.half, *(opacity for _, _, opacity in self.patches))
+        if view == self._last[0]:
+            return self._last[1]
         wx, wy, wz = basis.T.astype(np.float32) @ self.points
         lat = np.arcsin(np.clip(wz, -1.0, 1.0))
         rows, cols = self.texture.shape[:2]
-        col = ((np.arctan2(wy, wx) / (2 * np.pi) + 0.5) * cols).astype(np.int32) % cols
+        u = np.arctan2(wy, wx) / (2 * np.pi) + 0.5
         if self.mercator:
             v = 0.5 - np.arctanh(np.clip(np.sin(lat), -0.999999, 0.999999)) / (2 * np.pi)
         else:
             v = 0.5 - lat / np.pi
-        row = np.floor(v * rows).astype(np.int32)
-        colors = self.texture[np.clip(row, 0, rows - 1), col]
+        colors = _sample(self.texture, u * cols, v * rows, around=True)
         if self.mercator:
-            colors[row < 0] = self.north_cap
-            colors[row >= rows] = self.south_cap
-        if self.patches:
-            u = np.arctan2(wy, wx) / (2 * np.pi) + 0.5
+            colors[v < 0] = self.north_cap
+            colors[v >= 1] = self.south_cap
         for texture, (left, top, width, height), opacity in self.patches:
             if opacity <= 0:
                 continue
             x, y = (u - left) % 1.0 / width, (v - top) / height
             here = (x < 1) & (y >= 0) & (y < 1)
-            patch = texture[(y[here] * texture.shape[0]).astype(np.int32),
-                            (x[here] * texture.shape[1]).astype(np.int32)]
+            patch = _sample(texture, x[here] * texture.shape[1], y[here] * texture.shape[0], around=False)
             if opacity < 1:
                 patch = (colors[here] + (patch.astype(np.float32) - colors[here]) * opacity).astype(np.uint8)
             colors[here] = patch
         frame = np.empty(self.shape, dtype=np.uint8)
         frame[:] = self.space
         frame[self.inside] = colors
+        self._last = view, frame
         return frame
 
 

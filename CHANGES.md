@@ -2,6 +2,7 @@
 
 ## 2026.12.3
 
+- On the globe, maps are drawn smoothly and from more detailed tiles.
 - The application keeps its list of fonts, and no longer spends many seconds
   building it again at each start and each run.
 - A stop can be written as coordinates in decimal degrees, `48.8584, 2.2945`.
