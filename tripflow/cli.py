@@ -117,8 +117,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     g = p.add_argument_group("routing [config: routing] (applies to any trip that doesn't set its own)")
     g.add_argument("--mode", dest="mode", choices=["driving", "walking", "cycling", "flight", "road"], default=None,
-                    help="driving, walking and cycling follow real roads via OSRM (falling back to a straight "
-                         "line if unreachable), 'flight' draws a great-circle arc ('road' means driving; default: flight,"
+                    help="driving, walking and cycling follow real roads via OSRM (a straight line where "
+                         "there is no road), 'flight' draws a great-circle arc ('road' means driving; default: flight,"
                          " or what your settings file says)")
     g.add_argument("--osrm-url", dest="osrm_url", default=None, help="OSRM server base URL")
     g.add_argument("--profile", dest="profile", choices=["driving", "walking", "cycling"], default=None,

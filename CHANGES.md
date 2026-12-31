@@ -1,5 +1,11 @@
 # Changes
 
+## 2026.12.3
+
+- When the road server can't be reached, the request is tried again and the run
+  then stops with an error, instead of drawing straight lines. A straight line is
+  still drawn between stops that no road connects.
+
 ## 2026.12.2
 
 - macOS application: new addresses can be looked up again. In 2026.12.1, this

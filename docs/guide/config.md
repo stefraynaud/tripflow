@@ -48,8 +48,10 @@ in the background. Without it, each trip is rendered in turn.
 
 - `flight` (the default): a great-circle arc, slightly bowed to tell a flight
   from its way back;
-- `driving`, `walking`, `cycling`: real roads. If no route is found, a straight
-  line is drawn and a warning says so.
+- `driving`, `walking`, `cycling`: real roads. Between two stops that no road
+  connects, a straight line is drawn and a warning says so. If the road server
+  can't be reached, the request is tried a few times, then the run stops with an
+  error.
 
 ## Background map
 
