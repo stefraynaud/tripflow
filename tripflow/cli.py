@@ -190,6 +190,7 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--title-fontsize", dest="title_fontsize", type=float, default=None,
                     help="size of the title")
     add_bool_override(g, "progress", "show_progress", "show the distance/progress readout")
+    add_bool_override(g, "logo", "show_logo", "sign the map with tripflow's logo and name")
     g.add_argument("--bitrate", dest="bitrate", type=int, default=None, help="mp4 bitrate (kbps)")
     add_bool_override(g, "context", "show_context",
                        "draw the other configured (non-active) trips faded in the background "

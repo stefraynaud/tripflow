@@ -85,10 +85,10 @@ change one, under `[themes]`:
 
 ## Projections
 
-With `projection = auto`, regional trips are drawn in Mercator and long ones on a
-globe, which turns to follow the traveller in animations. A still image covering
-more than a hemisphere uses an azimuthal view. `mercator`, `orthographic` and
-`azimuthal` force one.
+With `projection = auto`, trips are drawn on a globe, whatever their length and
+way of travelling. It turns to follow the traveller of a long trip and stays
+still over a short one. A still image covering more than a hemisphere uses an
+azimuthal view. `mercator`, `orthographic` and `azimuthal` force one.
 
 The [gallery](../gallery.md#projections) compares them.
 
@@ -99,6 +99,10 @@ An animation opens on the overview, zooms to the trip being traced
 and returns to the overview (`overview`). `duration` is the travel time, without
 the pauses. `follow = True` keeps the camera on the traveller instead, with a
 view `follow_window_km` wide.
+
+The overview fits all the trips shown, so it is the same whichever one is
+animated. On a globe, the camera never gets wider than that: on a long flight, it
+follows the traveller, and both ends are not always in sight.
 
 (settings-of-your-computer)=
 ## Settings of your computer

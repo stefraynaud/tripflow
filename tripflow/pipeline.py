@@ -29,8 +29,8 @@ from .batch import job_count, render_together
 from .geocode import geocode_steps, trip_cache_path
 from .globe import make_globe_animation
 from .model import Route, Step, Trip
-from .render import (AUTO_AZIMUTHAL_DEG, BLUEMARBLE_TRAIL, choose_projection, choose_tiles, make_animation,
-                     make_snapshot, spherical_center)
+from .render import (BLUEMARBLE_TRAIL, choose_projection, choose_tiles, make_animation,
+                     make_snapshot)
 from .routing import add_overviews, build_route, build_timeline
 
 logger = logging.getLogger(__name__)
@@ -97,10 +97,6 @@ def render_trip(settings, output_template: str, trips: dict[str, Trip], active_n
     zooming = settings.zoom_to_trip and not snapshot and bool(context_steps)
     requested = settings.projection
     settings.projection = choose_projection(requested, lon, lat, animated=not snapshot)
-    # zooming in on a short trip ends close up: stay flat if the overview allows it
-    if zooming and requested == "auto" and spherical_center(lon, lat)[2] <= AUTO_AZIMUTHAL_DEG:
-        settings.projection = choose_projection(requested, [s.lon for s in active_steps],
-                                                [s.lat for s in active_steps], animated=True)
     logger.info("map projection: %s", settings.projection)
     shown = [active_trip, *(context_trips if settings.show_context else [])]
     settings.tiles = choose_tiles(settings.tiles, [t.mode or settings.mode for t in shown], lon, lat,

@@ -33,7 +33,7 @@ autodoc_member_order = "bysource"
 # the application's icon, drawn as its build does: no image is kept for it
 logo = HERE / "_build" / "logo.png"
 logo.parent.mkdir(exist_ok=True)
-runpy.run_path(str(HERE.parent / "packaging" / "logo.py"))["save"](logo, size=256)
+runpy.run_path(str(HERE.parent / "tripflow" / "logo.py"))["save"](logo, size=256)
 
 html_theme = "sphinx_book_theme"
 html_logo = html_favicon = str(logo)

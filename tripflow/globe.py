@@ -12,10 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Animation of a long trip on a globe that turns to follow the traveller.
+"""Animation of trips on a globe.
 
-The earth is prepared once as a flat texture, then wrapped on an orthographic
-globe for each frame: far faster than redrawing a cartopy map per frame."""
+The earth is prepared once as flat textures, one of the whole world and sharper
+ones of where the camera goes close, then wrapped on an orthographic globe for
+each frame: far faster than redrawing a cartopy map per frame."""
 
 from __future__ import annotations
 
@@ -25,15 +26,17 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 
 from .model import Route, Step
-from .render import (add_credit, add_progress_text, add_title, draw_trail_shadow, format_progress,
-                     label_text_for, make_tiler, save_animation, spherical_center)
+from .render import (AUTO_GLOBE_DEG, add_credit, add_logo, add_progress_text, add_title, draw_trail_shadow, format_progress,
+                     label_text_for, make_tiler, save_animation, spherical_center, tile_zoom)
 
 logger = logging.getLogger(__name__)
 
 EARTH_RADIUS_KM = 6371.0
 MAX_CAMERA_LAT = 60.0   # nearer to a pole, a north-up view would spin
 MAX_TILE_ZOOM = 5
-MIN_HALF_VIEW = 0.15    # earth radii: closer, the world texture gets blurry
+MIN_HALF_VIEW = 0.005   # earth radii (32 km): no view is closer
+MAX_DETAIL_ZOOM = 15
+MAX_DETAIL_TILES = 400  # of one sharper texture: its zoom is lowered to fit
 
 
 def view_basis(lon: float, lat: float) -> np.ndarray:
@@ -53,14 +56,14 @@ def orthographic(basis: np.ndarray, lon, lat) -> tuple[np.ndarray, np.ndarray]:
     return np.where(z >= 0, x, np.nan), np.where(z >= 0, y, np.nan)
 
 
-def fitting_half_height(looks, lon, lat, aspect: float, padding: float) -> float:
+def fitting_half_height(looks, lon, lat, aspect: float, padding: float,
+                        max_lat: float = MAX_CAMERA_LAT) -> float:
     """The smallest half height, in earth radii, of a view showing all the points
     from each of the (lon, lat) camera positions, with `padding` around them
     (a share of their size, on each side, as on flat maps)."""
     needed = 0.0
     for look_lon, look_lat in looks:
-        x, y = orthographic(view_basis(look_lon, float(np.clip(look_lat, -MAX_CAMERA_LAT, MAX_CAMERA_LAT))),
-                            lon, lat)
+        x, y = orthographic(view_basis(look_lon, float(np.clip(look_lat, -max_lat, max_lat))), lon, lat)
         if np.isnan(x).any():  # some are behind the globe: show all of it
             needed = np.inf
         else:
@@ -70,32 +73,96 @@ def fitting_half_height(looks, lon, lat, aspect: float, padding: float) -> float
 
 def tile_texture(source: str, zoom: int) -> np.ndarray:
     """The whole world as one Web Mercator image."""
-    tiler = make_tiler(source)
-    n = 2 ** zoom
-    world = np.zeros((256 * n, 256 * n, 3), dtype=np.uint8)
-    logger.info("fetching %d basemap tiles (zoom %d)", n * n, zoom)
+    return _fetch_tiles(source, zoom, range(2 ** zoom), range(2 ** zoom))
 
-    def fetch(xy):
-        x, y = xy
-        image = np.asarray(tiler.get_image((x, y, zoom))[0].convert("RGB"))
-        world[y * 256:(y + 1) * 256, x * 256:(x + 1) * 256] = image
+
+def view_bounds(looks, half_x: float, half_y: float) -> tuple[float, float, float, float]:
+    """(west, east, south, north) of what views from these (lon, lat) show."""
+    x, y = np.meshgrid(np.linspace(-half_x, half_x, 17), np.linspace(-half_y, half_y, 17))
+    scale = np.maximum(np.hypot(x, y), 1.0)  # bring the corners of space back to the edge
+    x, y = x / scale, y / scale
+    points = np.stack([x.ravel(), y.ravel(), np.sqrt(np.clip(1.0 - x * x - y * y, 0.0, 1.0)).ravel()])
+    lons, lats = [], []
+    for look_lon, look_lat in looks:
+        wx, wy, wz = view_basis(look_lon, look_lat).T @ points
+        lons.append(np.degrees(np.arctan2(wy, wx)))
+        lats.append(np.degrees(np.arcsin(np.clip(wz, -1.0, 1.0))))
+    # longitudes are counted from the first view, to cross the date line
+    east = (np.concatenate(lons) - looks[0][0] + 180) % 360 - 180 + looks[0][0]
+    lats = np.concatenate(lats)
+    return float(east.min()), float(east.max()), float(lats.min()), float(lats.max())
+
+
+def detail_zoom(source: str, half_y: float, height: int, latitude: float) -> int:
+    """The tile zoom matching a view; street maps are drawn a level or two
+    under, so that their names remain readable."""
+    pixels = height / 2 / half_y * 2 * np.pi * np.cos(np.radians(latitude))
+    level = np.log2(pixels / 256.0)
+    zoom = int(np.floor(level)) - 1 if source == "osm" else int(np.ceil(level))
+    return tile_zoom(source, int(np.clip(zoom, 2, MAX_DETAIL_ZOOM)))
+
+
+def _fetch_tiles(source: str, zoom: int, columns: range, rows: range) -> np.ndarray:
+    tiler = make_tiler(source)
+    image = np.zeros((256 * len(rows), 256 * len(columns), 3), dtype=np.uint8)
+    logger.info("fetching %d basemap tiles (zoom %d)", len(columns) * len(rows), zoom)
+
+    def fetch(place):
+        (i, x), (j, y) = place
+        tile = np.asarray(tiler.get_image((x % 2 ** zoom, y, zoom))[0].convert("RGB"))
+        image[j * 256:(j + 1) * 256, i * 256:(i + 1) * 256] = tile
 
     with ThreadPoolExecutor(max_workers=4) as pool:
-        list(pool.map(fetch, [(x, y) for x in range(n) for y in range(n)]))
-    return world
+        list(pool.map(fetch, [(c, r) for c in enumerate(columns) for r in enumerate(rows)]))
+    return image
 
 
-def vector_texture(theme: dict) -> np.ndarray:
-    """The whole world as one equirectangular image, in the theme's colors."""
+def _mercator_v(lat):
+    return 0.5 - np.arctanh(np.clip(np.sin(np.radians(lat)), -0.999999, 0.999999)) / (2 * np.pi)
+
+
+def tile_patch(source: str, zoom: int, bounds) -> tuple[np.ndarray, tuple]:
+    """A sharper texture of `bounds`, and the (left, top, width, height) it
+    covers, as shares of the world texture."""
+    west, east, south, north = bounds
+    while True:
+        n = 2 ** zoom
+        columns = range(int(np.floor((west / 360 + 0.5) * n)), int(np.floor((east / 360 + 0.5) * n)) + 1)
+        rows = range(int(np.clip(_mercator_v(north) * n, 0, n - 1)),
+                     int(np.clip(_mercator_v(south) * n, 0, n - 1)) + 1)
+        if len(columns) * len(rows) <= MAX_DETAIL_TILES or zoom <= 2:
+            break
+        zoom -= 1
+    place = (columns.start / n, rows.start / n, len(columns) / n, len(rows) / n)
+    return _fetch_tiles(source, zoom, columns, rows), place
+
+
+def vector_patch(theme: dict, bounds, width: int) -> tuple[np.ndarray, tuple]:
+    """Like tile_patch, for the plain map in the theme's colors."""
+    west, east, south, north = bounds
+    span_x, span_y = max(east - west, 0.1), max(north - south, 0.1)
+    size = 2 * width, max(int(2 * width * span_y / span_x), 1)
+    image = vector_texture(theme, (west, west + span_x, south, south + span_y), size)
+    return image, ((west / 360 + 0.5), 0.5 - (south + span_y) / 180, span_x / 360, span_y / 180)
+
+
+def vector_texture(theme: dict, extent=None, size=(4096, 2048)) -> np.ndarray:
+    """The world, or `extent` of it, as one equirectangular image, in the
+    theme's colors."""
     import cartopy.crs as ccrs
     import cartopy.feature as cfeature
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
 
-    fig = Figure(figsize=(40.96, 20.48), dpi=100)
+    fig = Figure(figsize=(size[0] / 100, size[1] / 100), dpi=100)
     canvas = FigureCanvasAgg(fig)
-    ax = fig.add_axes([0, 0, 1, 1], projection=ccrs.PlateCarree())
-    ax.set_global()
+    center = (extent[0] + extent[1]) / 2 if extent else 0.0
+    ax = fig.add_axes([0, 0, 1, 1], projection=ccrs.PlateCarree(central_longitude=center))
+    if extent:
+        ax.set_extent(extent, crs=ccrs.PlateCarree())
+        ax.set_aspect("auto")
+    else:
+        ax.set_global()
     ax.add_feature(cfeature.OCEAN, facecolor=theme["ocean"])
     ax.add_feature(cfeature.LAND, facecolor=theme["land"])
     ax.add_feature(cfeature.BORDERS, edgecolor=theme["border"], linewidth=0.8)
@@ -109,7 +176,7 @@ class Globe:
     """Draws the earth for one screen of width x height pixels, showing `half_x`
     x `half_y` earth radii around the center of the view (see `frame`)."""
 
-    def __init__(self, width: int, height: int, half_x: float, half_y: float, settings):
+    def __init__(self, width: int, height: int, half_x: float, half_y: float, settings, zoom: int):
         from matplotlib.colors import to_rgb
 
         self.shape = (height, width, 3)
@@ -119,14 +186,13 @@ class Globe:
 
         self.mercator = settings.tiles is not None
         if self.mercator:
-            # enough texture pixels for the screen pixels around the equator
-            needed = np.log2(np.pi * width / half_x / 256.0)
-            zoom = settings.zoom if settings.zoom is not None else int(np.ceil(needed))
-            self.texture = tile_texture(settings.tiles, int(np.clip(zoom, 2, MAX_TILE_ZOOM)))
+            self.texture = tile_texture(settings.tiles, zoom)
             # tiles stop short of the poles: extend their first and last rows' color
             self.north_cap, self.south_cap = (self.texture[i].mean(axis=0) for i in (0, -1))
         else:
             self.texture = vector_texture(theme)
+        # [texture, (left, top, width, height), opacity], drawn in this order
+        self.patches: list[list] = []
 
     def frame(self, half_x: float, half_y: float) -> None:
         height, width = self.shape[:2]
@@ -151,6 +217,18 @@ class Globe:
         if self.mercator:
             colors[row < 0] = self.north_cap
             colors[row >= rows] = self.south_cap
+        if self.patches:
+            u = np.arctan2(wy, wx) / (2 * np.pi) + 0.5
+        for texture, (left, top, width, height), opacity in self.patches:
+            if opacity <= 0:
+                continue
+            x, y = (u - left) % 1.0 / width, (v - top) / height
+            here = (x < 1) & (y >= 0) & (y < 1)
+            patch = texture[(y[here] * texture.shape[0]).astype(np.int32),
+                            (x[here] * texture.shape[1]).astype(np.int32)]
+            if opacity < 1:
+                patch = (colors[here] + (patch.astype(np.float32) - colors[here]) * opacity).astype(np.uint8)
+            colors[here] = patch
         frame = np.empty(self.shape, dtype=np.uint8)
         frame[:] = self.space
         frame[self.inside] = colors
@@ -162,7 +240,7 @@ def make_globe_animation(route: Route, steps: list[Step], schedule: np.ndarray, 
     """Like render.make_animation, on a turning globe. With `follow`, the view
     is follow_window_km wide instead of showing the whole globe. `views` zooms,
     per frame, between a view just wide enough for all routes (0) and that of
-    `route` (1)."""
+    `route` (1), never a wider one."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -171,25 +249,73 @@ def make_globe_animation(route: Route, steps: list[Step], schedule: np.ndarray, 
     theme = settings.theme_colors
     width, height = (int(round(v * settings.dpi)) for v in settings.figsize)
     aspect = width / height
+    every = [route, *(r for r, _ in context)]
+    all_lon, all_lat = (np.concatenate([getattr(r, name) for r in every]) for name in ("lon", "lat"))
+    overview_lon, overview_lat, radius = spherical_center(all_lon, all_lat)
+    trip_lon, trip_lat, trip_radius = spherical_center(route.lon, route.lat)
+
+    # where the camera stays; None: it moves with the traveller. A short trip fits
+    # in one view, a long one is travelled along
+    spot = None
     if settings.follow:
-        half_x = settings.follow_window_km / 2 / EARTH_RADIUS_KM
-        half_y = half_x / aspect
+        half_y = settings.follow_window_km / 2 / EARTH_RADIUS_KM / aspect
+    elif views is None and radius <= AUTO_GLOBE_DEG:
+        spot = overview_lon, overview_lat
+        half_y = fitting_half_height([spot], all_lon, all_lat, aspect, settings.padding, max_lat=89)
+    elif views is None:
+        half_y = 1.05 / min(aspect, 1.0)  # the whole globe
+    elif trip_radius <= AUTO_GLOBE_DEG:
+        spot = trip_lon, trip_lat
+        half_y = fitting_half_height([spot], route.lon, route.lat, aspect, settings.padding, max_lat=89)
     else:
-        if views is not None:
-            # the camera follows the traveller: the trip must fit from anywhere along it
-            along = np.linspace(0, len(route.lon) - 1, 40).astype(int)
-            half_y = fitting_half_height(zip(route.lon[along], route.lat[along]), route.lon, route.lat, aspect,
-                                         settings.padding)
-        else:
-            half_y = 1.05 / min(aspect, 1.0)  # the whole globe
-        half_x = half_y * aspect
+        # the camera follows the traveller: the trip must fit from anywhere along it
+        along = np.linspace(0, len(route.lon) - 1, 40).astype(int)
+        half_y = fitting_half_height(zip(route.lon[along], route.lat[along]), route.lon, route.lat, aspect,
+                                     settings.padding)
+    start_half = half_y
     if views is not None:
-        every = [route, *(r for r, _ in context)]
-        all_lon, all_lat = (np.concatenate([getattr(r, name) for r in every]) for name in ("lon", "lat"))
-        overview_lon, overview_lat, _ = spherical_center(all_lon, all_lat)
-        start_half = max(half_y, fitting_half_height([(overview_lon, overview_lat)], all_lon, all_lat, aspect,
-                                                     settings.padding))
-    globe = Globe(width, height, half_x, half_y, settings)
+        max_lat = 89 if radius <= AUTO_GLOBE_DEG else MAX_CAMERA_LAT
+        overview_lat = float(np.clip(overview_lat, -max_lat, max_lat))
+        start_half = fitting_half_height([(overview_lon, overview_lat)], all_lon, all_lat, aspect,
+                                         settings.padding, max_lat=max_lat)
+        if settings.follow:
+            start_half = max(half_y, start_half)
+        else:
+            # the same overview whichever trip is animated: a long one is then
+            # not seen whole from everywhere, the camera moves along it instead
+            half_y = min(half_y, start_half)
+    half_x = half_y * aspect
+
+    # sharper textures where the world one would be blurry: of the overview, and
+    # of where the camera goes close
+    if spot:
+        looks = [spot]
+    else:
+        along = np.linspace(0, len(route.lon) - 1, 60).astype(int)
+        looks = [(float(lon), float(np.clip(lat, -MAX_CAMERA_LAT, MAX_CAMERA_LAT)))
+                 for lon, lat in zip(route.lon[along], route.lat[along])]
+    areas = [(half_y, looks)]
+    if views is not None:
+        areas.insert(0, (start_half, [(overview_lon, overview_lat)]))
+    world_zoom = int(np.clip(np.ceil(np.log2(np.pi * width / (start_half * aspect) / 256.0)), 2, MAX_TILE_ZOOM))
+    wanted = []
+    for half, seen in areas:
+        if settings.tiles:
+            zoom = (settings.zoom if settings.zoom is not None
+                    else detail_zoom(settings.tiles, half, height, float(np.mean([lat for _, lat in seen]))))
+            sharper = tile_zoom(settings.tiles, zoom) > world_zoom
+        else:
+            zoom, sharper = None, half < 0.25
+        wanted.append((sharper, zoom, view_bounds(seen, half * aspect, half)))
+    # an overview with its own texture leaves next to nothing of the world one in sight
+    covered = (views is not None or spot is not None) and wanted[0][0]
+    globe = Globe(width, height, half_x, half_y, settings, 3 if covered else world_zoom)
+    for sharper, zoom, bounds in wanted:
+        if sharper:
+            texture, place = (tile_patch(settings.tiles, zoom, bounds) if settings.tiles
+                              else vector_patch(theme, bounds, width))
+            globe.patches.append([texture, place, 1.0])
+    closing = globe.patches[-1] if views is not None and wanted[-1][0] else None  # fades in with the zoom
 
     fig = plt.figure(figsize=settings.figsize, dpi=settings.dpi)
     ax = fig.add_axes([0, 0, 1, 1])
@@ -200,6 +326,7 @@ def make_globe_animation(route: Route, steps: list[Step], schedule: np.ndarray, 
     ax.set_ylim(-half_y, half_y)
     ax.set_aspect("auto")
     add_title(fig, settings)
+    add_logo(fig, settings)
     add_credit(fig, settings)
 
     def line(**style):
@@ -251,7 +378,7 @@ def make_globe_animation(route: Route, steps: list[Step], schedule: np.ndarray, 
         vx, vy, vz = (np.interp(km, route.cumdist_km, c) for c in path)
         cur_lon = float(np.degrees(np.arctan2(vy, vx)))
         cur_lat = float(np.degrees(np.arctan2(vz, np.hypot(vx, vy))))
-        look_lon, look_lat = cur_lon, cur_lat
+        look_lon, look_lat = spot or (cur_lon, cur_lat)
         if views is not None:
             t = views[frame_idx]
             half = start_half * (half_y / start_half) ** t
@@ -259,9 +386,12 @@ def make_globe_animation(route: Route, steps: list[Step], schedule: np.ndarray, 
             background.set_extent((-half * aspect, half * aspect, -half, half))
             ax.set_xlim(-half * aspect, half * aspect)
             ax.set_ylim(-half, half)
-            look_lon = overview_lon + t * ((cur_lon - overview_lon + 180) % 360 - 180)
-            look_lat = overview_lat + t * (cur_lat - overview_lat)
-        basis = view_basis(look_lon, float(np.clip(look_lat, -MAX_CAMERA_LAT, MAX_CAMERA_LAT)))
+            look_lon = overview_lon + t * ((look_lon - overview_lon + 180) % 360 - 180)
+            look_lat = overview_lat + t * (look_lat - overview_lat)
+            if closing:
+                closing[2] = float(t)
+        max_lat = 89 if spot else MAX_CAMERA_LAT
+        basis = view_basis(look_lon, float(np.clip(look_lat, -max_lat, max_lat)))
 
         background.set_data(globe.image(basis))
         for artist, lon, lat in fixed:

@@ -2,6 +2,10 @@
 
 ## 2026.12.3
 
+- Maps are drawn on a globe by default, short road trips included, with sharper
+  imagery where the view comes close. `mercator` still gives the flat map.
+- When zooming from an overview, every trip opens on the same one.
+- tripflow's logo and name sign the upper left corner (`show_logo`).
 - When there are several trips, they are rendered at the same time, up to three
   by default ("trips rendered at once" in the settings, `--jobs`).
 - When the road server can't be reached, the request is tried again and the run

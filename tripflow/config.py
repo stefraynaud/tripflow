@@ -59,6 +59,7 @@ CLI_TO_CONFIG = {
     "title": ("appearance", "title", "title"),
     "title_fontsize": ("appearance", "title", "title_fontsize"),
     "show_progress": ("appearance", "show_progress"),
+    "show_logo": ("appearance", "show_logo"),
     "user_agent": ("geocoding", "user_agent"),
     "lang": ("geocoding", "lang"),
     "mode": ("routing", "mode"),

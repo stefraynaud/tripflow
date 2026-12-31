@@ -1,9 +1,9 @@
-"""The application's icon, drawn with matplotlib: a "t" traced like a trip, on a
-globe, crossed by a flight.
+"""The logo, drawn with matplotlib: a "t" traced like a trip, on a globe,
+crossed by a flight. It is the application's icon and signs the maps.
 
-    python packaging/logo.py icon.png
+    python tripflow/logo.py icon.png
 
-The build (tripflow.spec) draws it itself; no image is kept in the repository."""
+It is drawn when needed; no image is kept in the repository."""
 
 import sys
 

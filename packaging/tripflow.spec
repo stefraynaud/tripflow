@@ -11,7 +11,7 @@ from tripflow import __version__
 
 # drawn here; PyInstaller turns the PNG into .icns or .ico (with Pillow)
 icon = os.path.join(workpath, "icon.png")
-runpy.run_path(os.path.join(SPECPATH, "logo.py"))["save"](icon)
+runpy.run_path(os.path.join(SPECPATH, "..", "tripflow", "logo.py"))["save"](icon)
 
 a = Analysis(
     ["launch.py"],

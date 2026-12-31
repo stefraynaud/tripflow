@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import io
 import logging
 import shutil
 import sys
@@ -22,6 +23,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .logo import LIGHT, NIGHT, TRAIL
+from .logo import save as save_logo
 from .model import Route, Step
 
 logger = logging.getLogger(__name__)
@@ -114,15 +117,13 @@ def spherical_center(lon, lat) -> tuple[float, float, float]:
 
 
 def choose_projection(requested: str, lon, lat, animated: bool = False) -> str:
-    """The projection to use for these stops: `requested`, unless it is "auto"."""
+    """The projection to use for these stops: `requested`, unless it is "auto":
+    a globe, but for a still image of more than a hemisphere."""
     if requested != "auto":
         return requested
-    radius = spherical_center(lon, lat)[2]
-    if radius <= AUTO_GLOBE_DEG:
-        return "mercator"
     # an animated globe turns with the traveller, so length doesn't matter; a
     # still image of more than a hemisphere needs the flat azimuthal view
-    return "orthographic" if animated or radius <= AUTO_AZIMUTHAL_DEG else "azimuthal"
+    return "orthographic" if animated or spherical_center(lon, lat)[2] <= AUTO_AZIMUTHAL_DEG else "azimuthal"
 
 
 def projected_extent(ax, routes: list[Route], padding_frac: float,
@@ -201,6 +202,56 @@ def add_title(fig, settings) -> None:
         fig.text(0.5, 0.96, settings.title, ha="center", va="top", fontsize=settings.title_fontsize,
                   color=theme["label_fg"], fontweight="bold",
                   bbox=dict(boxstyle="round,pad=0.4", fc=theme["label_bg"], ec="none", alpha=0.85))
+
+
+def _logo_image(size: int) -> np.ndarray:
+    """The logo's tile, `size` pixels wide, in a soft glow: an RGBA image with
+    a margin of size // 4 all around."""
+    import matplotlib.pyplot as plt
+    from matplotlib.colors import to_rgb
+    from scipy.ndimage import gaussian_filter
+
+    drawn = io.BytesIO()
+    save_logo(drawn, round(size / 0.8))  # the icon keeps a tenth of margin on each side
+    drawn.seek(0)
+    icon = plt.imread(drawn)
+    crop = (icon.shape[0] - size) // 2
+    margin = size // 4
+    tile = np.zeros((size + 2 * margin, size + 2 * margin, 4), dtype=np.float32)
+    tile[margin:-margin, margin:-margin] = icon[crop:crop + size, crop:crop + size]
+
+    alpha = tile[..., 3:]
+    glow = np.clip(2 * gaussian_filter(alpha, (margin / 3, margin / 3, 0)), 0, 0.8)
+    under = glow * (1 - alpha)
+    total = alpha + under
+    color = (tile[..., :3] * alpha + np.array(to_rgb(TRAIL), dtype=np.float32) * under) / np.maximum(total, 1e-6)
+    return np.dstack([color, total]).astype(np.float32)
+
+
+def add_logo(fig, settings) -> None:
+    """The logo and name of tripflow, small in the upper left corner."""
+    if not settings.show_logo:
+        return
+    from matplotlib.patheffects import Stroke
+
+    width, height = fig.get_size_inches() * settings.dpi
+    size = max(int(height * 0.042), 12)
+    image = _logo_image(size)
+    glow, left = size // 4, int(height * 0.012)
+    bottom = int(height) - left - size
+    fig.figimage(image, left - glow, bottom - glow, zorder=10)
+
+    # "trip" in the light of the logo, "flow" in its violet, over a dark glow
+    font = size * 0.62 * 72 / settings.dpi
+    x = (left + size * 1.32) / width
+    y = (bottom + size / 2) / height
+    for word, color in (("trip", LIGHT), ("flow", TRAIL)):
+        style = dict(ha="left", va="center_baseline", fontsize=font, fontweight="bold")
+        halo = [Stroke(linewidth=font * share, foreground=NIGHT, alpha=alpha)
+                for share, alpha in ((0.55, 0.12), (0.35, 0.2), (0.18, 0.45))]
+        fig.text(x, y, word, color="none", path_effects=halo, zorder=10, **style)
+        text = fig.text(x, y, word, color=color, zorder=11, **style)
+        x += text.get_window_extent(fig.canvas.get_renderer()).width / width
 
 
 def add_credit(fig, settings) -> None:
@@ -452,7 +503,11 @@ def _setup_map(route: Route, context: list[tuple[Route, str]], settings):
         else:
             _fill_caps(ax, settings.tiles, int(settings.figsize[0] * settings.dpi))
             # resample on a grid as fine as the output, not cartopy's coarse default
-            ax.add_image(tiler, min(zoom, 6), regrid_shape=int(settings.figsize[0] * settings.dpi))
+            # beyond zoom 6 only for a view that stays within a few hundred tiles
+            tile = np.ptp(tiler.crs.x_limits) / 2 ** zoom
+            if np.ptp(ax.get_xlim()) * np.ptp(ax.get_ylim()) / tile ** 2 > MAX_VIEW_TILES:
+                zoom = min(zoom, 6)
+            ax.add_image(tiler, zoom, regrid_shape=int(settings.figsize[0] * settings.dpi))
     else:
         ax.add_feature(cfeature.OCEAN, facecolor=theme["ocean"])
         ax.add_feature(cfeature.LAND, facecolor=theme["land"])
@@ -477,6 +532,7 @@ def _setup_map(route: Route, context: list[tuple[Route, str]], settings):
                 alpha=0.5, transform=proj, zorder=2)
 
     add_title(fig, settings)
+    add_logo(fig, settings)
     add_credit(fig, settings)
 
     return fig, ax, proj, axes_proj, theme, fig_aspect
