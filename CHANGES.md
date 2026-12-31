@@ -2,6 +2,8 @@
 
 ## 2026.12.3
 
+- Without a background map, the still image of a short trip is no longer off
+  center, with its start out of the frame.
 - On the globe, maps are drawn smoothly and from more detailed tiles.
 - The application keeps its list of fonts, and no longer spends many seconds
   building it again at each start and each run.

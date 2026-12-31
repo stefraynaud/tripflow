@@ -66,7 +66,8 @@ or `none` (plain land and sea) force one.
 
 On Blue Marble, the trail is yellow unless you choose a theme or a trip color.
 
-The source of the map is credited in the lower left corner of images and videos.
+The source of the map is credited in the lower left corner of images and videos,
+and tripflow's logo signs the upper left one (`show_logo = False` removes it).
 
 ## Themes
 

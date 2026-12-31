@@ -11,7 +11,7 @@ labels popping up at named stops and the other trips shown in the background.
 **Documentation: <https://tripflow.readthedocs.io>**
 
 Type the addresses, click **Create animation**, and get a video: by road or by
-air, on a flat map or a turning globe, with several trips and your own colors.
+air, on a globe or a flat map, with several trips and your own colors.
 
 ## Installation
 

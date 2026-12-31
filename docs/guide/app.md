@@ -49,6 +49,9 @@ A run uses what is on screen, saved or not.
 The **Output**, **Appearance** and **Timing** tabs hold everything a config can
 set. The usual settings are shown and the others wait under **More options**.
 
+The map is signed with tripflow's logo, in its upper left corner: **Appearance →
+More options → tripflow logo** removes it.
+
 ```{image} ../_static/img/options.webp
 :alt: The Appearance tab, with More options unfolded
 :width: 65%
@@ -80,7 +83,8 @@ colors, or **+ Add theme**, then choose it in **Appearance → theme**.
 
 **Quick draft** renders at low quality, to a file named `…_draft`, next to the
 real output. While a run goes on, a bar shows the trip, the frame and the time
-elapsed.
+elapsed. When several trips are rendered at the same time, it counts those that
+are done.
 
 Images and videos appear on the right, each with **Open** and **Show in Finder**
 (or Explorer). **Details** keeps the messages of the run, and unfolds by itself

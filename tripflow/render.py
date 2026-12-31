@@ -520,7 +520,8 @@ def _setup_map(route: Route, context: list[tuple[Route, str]], settings):
     if projection != "mercator":
         center_lon, center_lat, _ = spherical_center(lon, lat)
         other = ccrs.Orthographic if projection == "orthographic" else ccrs.AzimuthalEquidistant
-        axes_proj = other(center_lon, center_lat, globe=axes_proj.globe)
+        # a sphere, as the tiles': cartopy draws these off by kilometres on an ellipsoid
+        axes_proj = other(center_lon, center_lat, globe=ccrs.Mercator.GOOGLE.globe)
     # crs that route/label lon/lat coordinates are given in -- must share axes_proj's
     # globe (a sphere for tile CRSs, the WGS84 ellipsoid otherwise), or every plotted
     # point comes out shifted by tens of km north/south of the tiles.
