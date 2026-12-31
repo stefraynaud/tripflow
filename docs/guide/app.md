@@ -34,6 +34,8 @@ A run uses what is on screen, saved or not.
 :align: center
 ```
 
+- An **address** can also be coordinates, latitude then longitude in decimal
+  degrees: `48.8584, 2.2945`.
 - **Paste a whole list** into the table: each line becomes a row. A tab or `=`
   separates the address from its label, so two spreadsheet columns paste as is.
 - **Enter** adds a row, **↑** and **↓** reorder, **×** removes.

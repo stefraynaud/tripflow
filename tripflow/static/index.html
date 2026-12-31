@@ -448,7 +448,9 @@ function stopsTable(id, value, set) {
 
   const add = el("button", { type: "button", className: "add-stop", textContent: "+ Add stop" });
   add.onclick = () => { rows.push(["", ""]); redraw(2 * (rows.length - 1)); };
-  return [table, add];
+  const hint = el("p", { className: "help", textContent: "An address can also be coordinates, latitude then "
+    + "longitude in decimal degrees: 48.8584, 2.2945" });
+  return [table, hint, add];
 }
 
 const grid = (path, fields, store) =>

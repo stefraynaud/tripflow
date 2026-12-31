@@ -27,7 +27,7 @@ import sys
 import threading
 from pathlib import Path
 
-from platformdirs import user_documents_dir
+from platformdirs import user_cache_dir, user_documents_dir
 
 from .web import App
 
@@ -42,7 +42,16 @@ def default_workspace() -> Path:
     return folder
 
 
+def keep_font_cache() -> None:
+    """A packaged app gives each of its processes a new, temporary matplotlib
+    folder, where the list of fonts is built again, which takes many seconds:
+    use one that stays."""
+    if getattr(sys, "frozen", False):
+        os.environ["MPLCONFIGDIR"] = str(Path(user_cache_dir("tripflow", appauthor=False)) / "matplotlib")
+
+
 def main(argv: list[str] | None = None) -> None:
+    keep_font_cache()  # first, for the render processes too
     multiprocessing.freeze_support()  # the render process of a packaged app starts here
     # a windowed Windows executable has no console to write to
     for name in ("stdout", "stderr"):

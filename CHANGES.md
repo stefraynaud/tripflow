@@ -2,6 +2,8 @@
 
 ## 2026.12.3
 
+- The application keeps its list of fonts, and no longer spends many seconds
+  building it again at each start and each run.
 - A stop can be written as coordinates in decimal degrees, `48.8584, 2.2945`.
 - OpenStreetMap and Blue Marble tiles are kept on disk and used again.
 - Maps are drawn on a globe by default, short road trips included, with sharper
