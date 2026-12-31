@@ -5,8 +5,9 @@ file excerpts are for those who prefer the [command line](guide/cli.md).
 
 ## A turning globe
 
-On long trips the globe turns to follow the traveller. The faint line is the way
-ahead, and the corner shows the distance covered.
+Trips are drawn on a globe. On long ones it turns to follow the traveller, and
+over short ones it stays still. The faint line is the way ahead, and the corner
+shows the distance covered.
 
 ```{figure} _static/img/animation.webp
 :alt: Animation of a flight from New York to Paris then Tokyo on a turning globe
@@ -117,4 +118,5 @@ tripflow picks one for you. To force it: **Appearance → map projection**.
 | label every stop | **Appearance → More options → label every stop** | `--label-all` |
 | pause longer at each stop | **Timing → pause at stops** | `--hold 2` |
 | make a longer animation | **Timing → travel time** | `--duration 20` |
+| remove tripflow's logo | **Appearance → More options → tripflow logo** | `--no-logo` |
 | make a gif | **General → output file**, ending in `.gif` | `-o trip.gif` |

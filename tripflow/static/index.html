@@ -248,7 +248,7 @@ const TABS = { general: "output" };
 
 // What the page calls the keys of the specs; a key that isn't here keeps its name.
 const NAMES = {
-  active: "trip to animate", mode: "travel by", color: "trail color", output: "output file",
+  show_logo: "tripflow logo", jobs: "trips rendered at once", active: "trip to animate", mode: "travel by", color: "trail color", output: "output file",
   tiles: "background map", projection: "map projection", zoom: "map detail level",
   padding: "margin around trips", figsize: "image size (inches)", dpi: "resolution (dpi)",
   bitrate: "video quality (kbps)", show_progress: "show distance", line_width: "line width",
@@ -448,7 +448,9 @@ function stopsTable(id, value, set) {
 
   const add = el("button", { type: "button", className: "add-stop", textContent: "+ Add stop" });
   add.onclick = () => { rows.push(["", ""]); redraw(2 * (rows.length - 1)); };
-  return [table, add];
+  const hint = el("p", { className: "help", textContent: "An address can also be coordinates, latitude then "
+    + "longitude in decimal degrees: 48.8584, 2.2945" });
+  return [table, hint, add];
 }
 
 const grid = (path, fields, store) =>
@@ -844,6 +846,10 @@ function show(event) {
     Object.assign(activity, { position: event.position, count: event.count, frame: "",
       trip: event.count > 1 ? `${event.name} (${event.position}/${event.count})` : event.name });
     advance(0);
+    paintActivity();
+  } else if (event.type === "batch") {  // several trips rendered at once
+    Object.assign(activity, { trip: "", frame: `${event.done} of ${event.count} trips done` });
+    advance(event.share);
     paintActivity();
   } else if (event.type === "progress") {
     activity.frame = `frame ${event.done} / ${event.total}`;

@@ -16,11 +16,25 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from pathlib import Path
 
 from .model import Step
 
 logger = logging.getLogger(__name__)
+
+
+# "latitude, longitude" in decimal degrees
+_COORDINATES = re.compile(r"\s*([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)\s*")
+
+
+def parse_coordinates(address: str) -> tuple[float, float] | None:
+    """(longitude, latitude) of a stop written as coordinates, else None."""
+    match = _COORDINATES.fullmatch(address)
+    if not match:
+        return None
+    lat, lon = float(match[1]), float(match[2])
+    return (lon, lat) if abs(lat) <= 90 and abs(lon) <= 180 else None
 
 
 def trip_cache_path(config_path: Path | None, trip_name: str) -> Path:
@@ -30,7 +44,8 @@ def trip_cache_path(config_path: Path | None, trip_name: str) -> Path:
 
 
 def geocode_steps(steps: list[Step], user_agent: str, lang: str, cache_path: Path) -> None:
-    """Set the coordinates of each step, from the cache file, else from
+    """Set the coordinates of each step: as written, if it is coordinates, else
+    from the cache file, else from
     Nominatim (one request per second), adding new addresses to the cache."""
     from geopy.geocoders import Nominatim
     from geopy.extra.rate_limiter import RateLimiter
@@ -40,7 +55,8 @@ def geocode_steps(steps: list[Step], user_agent: str, lang: str, cache_path: Pat
         cache = json.loads(cache_path.read_text())
         logger.debug("loaded geocode cache %s (%d entries)", cache_path, len(cache))
 
-    to_resolve = [s for s in steps if s.address not in cache]
+    written = {s.address: parse_coordinates(s.address) for s in steps}
+    to_resolve = [s for s in steps if written[s.address] is None and s.address not in cache]
     if to_resolve:
         logger.info("geocoding %d address(es) via Nominatim", len(to_resolve))
         geolocator = Nominatim(user_agent=user_agent)
@@ -59,4 +75,4 @@ def geocode_steps(steps: list[Step], user_agent: str, lang: str, cache_path: Pat
         logger.debug("all %d address(es) already cached in %s", len(steps), cache_path)
 
     for step in steps:
-        step.lon, step.lat = cache[step.address]
+        step.lon, step.lat = written[step.address] or cache[step.address]

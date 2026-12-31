@@ -1,5 +1,24 @@
 # Changes
 
+## 2026.12.3
+
+- Without a background map, the still image of a short trip is no longer off
+  center, with its start out of the frame.
+- On the globe, maps are drawn smoothly and from more detailed tiles.
+- The application keeps its list of fonts, and no longer spends many seconds
+  building it again at each start and each run.
+- A stop can be written as coordinates in decimal degrees, `48.8584, 2.2945`.
+- OpenStreetMap and Blue Marble tiles are kept on disk and used again.
+- Maps are drawn on a globe by default, short road trips included, with sharper
+  imagery where the view comes close. `mercator` still gives the flat map.
+- When zooming from an overview, every trip opens on the same one.
+- tripflow's logo and name sign the upper left corner (`show_logo`).
+- When there are several trips, they are rendered at the same time, up to three
+  by default ("trips rendered at once" in the settings, `--jobs`).
+- When the road server can't be reached, the request is tried again and the run
+  then stops with an error, instead of drawing straight lines. A straight line is
+  still drawn between stops that no road connects.
+
 ## 2026.12.2
 
 - macOS application: new addresses can be looked up again. In 2026.12.1, this

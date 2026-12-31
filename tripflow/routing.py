@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import logging
+import time
 
 import numpy as np
 
@@ -24,6 +25,8 @@ logger = logging.getLogger(__name__)
 
 # the decorative bow of a flight arc stops here, short of the edge of the map
 MAX_ARC_LAT = 80.0
+# seconds to wait before each new attempt at a road request
+RETRY_DELAYS = (2, 5, 10)
 
 
 def _geod():
@@ -73,22 +76,32 @@ def build_flight_segment(a: Step, b: Step, points_per_100km: int, arc_height: fl
 
 
 def build_road_segment(a: Step, b: Step, osrm_url: str, profile: str, timeout: float) -> list[tuple[float, float]] | None:
+    """The road from `a` to `b`, or None if the server says there is none. A
+    server that can't be reached or fails is tried again, then ends the run: a
+    straight line drawn instead would go unnoticed until the video is watched."""
     import requests
 
     url = f"{osrm_url.rstrip('/')}/route/v1/{profile}/{a.lon},{a.lat};{b.lon},{b.lat}"
-    try:
-        resp = requests.get(url, params={"overview": "full", "geometries": "geojson"}, timeout=timeout)
-        resp.raise_for_status()
-        data = resp.json()
-        if data.get("code") != "Ok" or not data.get("routes"):
-            raise ValueError(data.get("message", "no route"))
-        coords = data["routes"][0]["geometry"]["coordinates"]
-        logger.debug("OSRM route %s -> %s: %d points", a.address, b.address, len(coords))
-        return [(lon, lat) for lon, lat in coords]
-    except Exception as exc:  # noqa: BLE001 - degrade gracefully to a straight line
-        logger.warning("OSRM routing failed for %s -> %s (%s); falling back to a straight line",
-                        a.address, b.address, exc)
-        return None
+    for delay in (*RETRY_DELAYS, None):
+        try:
+            resp = requests.get(url, params={"overview": "full", "geometries": "geojson"}, timeout=timeout)
+            # OSRM says there is no road with an error status, so read the body first
+            data = resp.json() if resp.status_code in (200, 400) else {}
+            if data.get("code") in ("NoRoute", "NoSegment"):
+                logger.warning("no road from %s to %s: drawing a straight line", a.address, b.address)
+                return None
+            resp.raise_for_status()
+            if data.get("code") != "Ok" or not data.get("routes"):
+                raise ValueError(data.get("message", "unexpected answer"))
+            coords = data["routes"][0]["geometry"]["coordinates"]
+            logger.debug("OSRM route %s -> %s: %d points", a.address, b.address, len(coords))
+            return [(lon, lat) for lon, lat in coords]
+        except (requests.RequestException, ValueError) as exc:
+            if delay is None:
+                raise SystemExit(f"could not get the road from {a.address} to {b.address} "
+                                 f"(check the network, or try again later): {exc}") from None
+            logger.warning("OSRM request failed (%s), trying again in %d s", exc, delay)
+            time.sleep(delay)
 
 
 def build_route(steps: list[Step], mode: str, osrm_url: str, points_per_100km: int,

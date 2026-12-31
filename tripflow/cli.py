@@ -109,6 +109,10 @@ def build_parser() -> argparse.ArgumentParser:
                     help="with --web: local port, 0 for any free one (8765 if omitted)")
     g.add_argument("--no-browser", action="store_true", help="with --web: don't open the browser")
 
+    p.add_argument("-j", "--jobs", dest="jobs", type=int, default=None,
+                    help="trips rendered at the same time, 0 to choose from the processor "
+                         "[config: rendering.jobs]")
+
     g = p.add_argument_group("geocoding [config: geocoding]")
     g.add_argument("--user-agent", dest="user_agent", default=None, help="Nominatim user-agent string")
     g.add_argument("--lang", dest="lang", default=None, help="preferred language for geocoding results")
@@ -117,8 +121,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     g = p.add_argument_group("routing [config: routing] (applies to any trip that doesn't set its own)")
     g.add_argument("--mode", dest="mode", choices=["driving", "walking", "cycling", "flight", "road"], default=None,
-                    help="driving, walking and cycling follow real roads via OSRM (falling back to a straight "
-                         "line if unreachable), 'flight' draws a great-circle arc ('road' means driving; default: flight,"
+                    help="driving, walking and cycling follow real roads via OSRM (a straight line where "
+                         "there is no road), 'flight' draws a great-circle arc ('road' means driving; default: flight,"
                          " or what your settings file says)")
     g.add_argument("--osrm-url", dest="osrm_url", default=None, help="OSRM server base URL")
     g.add_argument("--profile", dest="profile", choices=["driving", "walking", "cycling"], default=None,
@@ -186,6 +190,7 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--title-fontsize", dest="title_fontsize", type=float, default=None,
                     help="size of the title")
     add_bool_override(g, "progress", "show_progress", "show the distance/progress readout")
+    add_bool_override(g, "logo", "show_logo", "sign the map with tripflow's logo and name")
     g.add_argument("--bitrate", dest="bitrate", type=int, default=None, help="mp4 bitrate (kbps)")
     add_bool_override(g, "context", "show_context",
                        "draw the other configured (non-active) trips faded in the background "
@@ -254,7 +259,7 @@ def main(argv: list[str] | None = None) -> None:
     apply_cli_overrides(cfg, args)
 
     outputs = run(cfg, config_path=args.config, geocode_cache=args.geocode_cache, snapshot=args.snapshot,
-                  dry_run=args.dry_run, keep_output_suffix=args.output is not None, draft=args.draft)
+                  dry_run=args.dry_run, keep_output_suffix=args.output is not None, draft=args.draft, parallel=True)
     for output in outputs:
         if output is not None:
             print(f"wrote {output}")

@@ -14,14 +14,22 @@
 
 from __future__ import annotations
 
+import io
 import logging
+import os
+import re
+import threading
 import shutil
 import sys
 import time
 from pathlib import Path
 
 import numpy as np
+import requests
+from platformdirs import user_cache_dir
 
+from .logo import LIGHT, NIGHT, TRAIL
+from .logo import save as save_logo
 from .model import Route, Step
 
 logger = logging.getLogger(__name__)
@@ -32,6 +40,8 @@ MERCATOR_MAX_LAT = 85.0511
 # be shown on a globe, and beyond which one hemisphere can't hold them
 AUTO_GLOBE_DEG = 20.0
 AUTO_AZIMUTHAL_DEG = 80.0
+# how long a tile is kept when its server doesn't say
+TILE_DAYS = 7
 TILE_RETRY_DELAYS = (0.5, 2.0)  # seconds before the second and third attempts
 # colors of the tiles' northern (sea) and southern (ice) edges, to fill the caps
 # they don't cover
@@ -114,15 +124,13 @@ def spherical_center(lon, lat) -> tuple[float, float, float]:
 
 
 def choose_projection(requested: str, lon, lat, animated: bool = False) -> str:
-    """The projection to use for these stops: `requested`, unless it is "auto"."""
+    """The projection to use for these stops: `requested`, unless it is "auto":
+    a globe, but for a still image of more than a hemisphere."""
     if requested != "auto":
         return requested
-    radius = spherical_center(lon, lat)[2]
-    if radius <= AUTO_GLOBE_DEG:
-        return "mercator"
     # an animated globe turns with the traveller, so length doesn't matter; a
     # still image of more than a hemisphere needs the flat azimuthal view
-    return "orthographic" if animated or radius <= AUTO_AZIMUTHAL_DEG else "azimuthal"
+    return "orthographic" if animated or spherical_center(lon, lat)[2] <= AUTO_AZIMUTHAL_DEG else "azimuthal"
 
 
 def projected_extent(ax, routes: list[Route], padding_frac: float,
@@ -203,6 +211,56 @@ def add_title(fig, settings) -> None:
                   bbox=dict(boxstyle="round,pad=0.4", fc=theme["label_bg"], ec="none", alpha=0.85))
 
 
+def _logo_image(size: int) -> np.ndarray:
+    """The logo's tile, `size` pixels wide, in a soft glow: an RGBA image with
+    a margin of size // 4 all around."""
+    import matplotlib.pyplot as plt
+    from matplotlib.colors import to_rgb
+    from scipy.ndimage import gaussian_filter
+
+    drawn = io.BytesIO()
+    save_logo(drawn, round(size / 0.8))  # the icon keeps a tenth of margin on each side
+    drawn.seek(0)
+    icon = plt.imread(drawn)
+    crop = (icon.shape[0] - size) // 2
+    margin = size // 4
+    tile = np.zeros((size + 2 * margin, size + 2 * margin, 4), dtype=np.float32)
+    tile[margin:-margin, margin:-margin] = icon[crop:crop + size, crop:crop + size]
+
+    alpha = tile[..., 3:]
+    glow = np.clip(2 * gaussian_filter(alpha, (margin / 3, margin / 3, 0)), 0, 0.8)
+    under = glow * (1 - alpha)
+    total = alpha + under
+    color = (tile[..., :3] * alpha + np.array(to_rgb(TRAIL), dtype=np.float32) * under) / np.maximum(total, 1e-6)
+    return np.dstack([color, total]).astype(np.float32)
+
+
+def add_logo(fig, settings) -> None:
+    """The logo and name of tripflow, small in the upper left corner."""
+    if not settings.show_logo:
+        return
+    from matplotlib.patheffects import Stroke
+
+    width, height = fig.get_size_inches() * settings.dpi
+    size = max(int(height * 0.042), 12)
+    image = _logo_image(size)
+    glow, left = size // 4, int(height * 0.012)
+    bottom = int(height) - left - size
+    fig.figimage(image, left - glow, bottom - glow, zorder=10)
+
+    # "trip" in the light of the logo, "flow" in its violet, over a dark glow
+    font = size * 0.62 * 72 / settings.dpi
+    x = (left + size * 1.32) / width
+    y = (bottom + size / 2) / height
+    for word, color in (("trip", LIGHT), ("flow", TRAIL)):
+        style = dict(ha="left", va="center_baseline", fontsize=font, fontweight="bold")
+        halo = [Stroke(linewidth=font * share, foreground=NIGHT, alpha=alpha)
+                for share, alpha in ((0.55, 0.12), (0.35, 0.2), (0.18, 0.45))]
+        fig.text(x, y, word, color="none", path_effects=halo, zorder=10, **style)
+        text = fig.text(x, y, word, color=color, zorder=11, **style)
+        x += text.get_window_extent(fig.canvas.get_renderer()).width / width
+
+
 def add_credit(fig, settings) -> None:
     """Who the basemap comes from, small in the lower left corner."""
     if settings.tiles:
@@ -263,6 +321,49 @@ def tile_zoom(source: str, zoom: int) -> int:
     return min(zoom, BLUEMARBLE_MAX_ZOOM) if source == "bluemarble" else zoom
 
 
+def tile_cache_dir() -> Path:
+    return Path(user_cache_dir("tripflow", appauthor=False)) / "tiles"
+
+
+def _cached_fetch(tiler, source: str):
+    """Like tiler.get_image, keeping the tiles on disk for as long as their
+    server says (else TILE_DAYS). The date of a file is when it expires."""
+    from PIL import Image
+
+    def get_image(tile):
+        x, y, z = tile
+        path = tile_cache_dir() / source / str(z) / str(x) / f"{y}.tile"
+        data = path.read_bytes() if path.exists() else None
+        if data is None or path.stat().st_mtime < time.time():
+            try:
+                response = requests.get(tiler._image_url(tile), headers={"User-Agent": "tripflow"},
+                                        timeout=30)
+                response.raise_for_status()
+            except requests.RequestException as exc:  # an expired copy will do
+                logger.debug("tile %s: %s", tile, exc)
+            else:
+                data = response.content
+                age = re.search(r"max-age=(\d+)", response.headers.get("Cache-Control", ""))
+                _keep(path, data, time.time() + (int(age[1]) if age else TILE_DAYS * 86400))
+        # the stand-in of cartopy for a tile it couldn't download
+        image = Image.open(io.BytesIO(data)) if data else Image.new("RGB", (256, 256), (250, 250, 250))
+        return image.convert(tiler.desired_tile_form), tiler.tileextent(tile), "lower"
+
+    return get_image
+
+
+def _keep(path: Path, data: bytes, expires: float) -> None:
+    """Write a tile; several threads and processes may be writing it."""
+    part = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        part.write_bytes(data)
+        os.utime(part, (time.time(), expires))
+        part.replace(path)
+    except OSError as exc:  # the map can be drawn without
+        logger.debug("tile not kept in %s: %s", path, exc)
+
+
 def make_tiler(source: str):
     """The cartopy tile source of "osm", "satellite" or "bluemarble", trying again
     when the network drops a tile."""
@@ -275,7 +376,8 @@ def make_tiler(source: str):
 
     sources = {"osm": OSM, "satellite": lambda: GoogleTiles(style="satellite"), "bluemarble": BlueMarble}
     tiler = sources[source]()
-    fetch = tiler.get_image
+    # the terms of Google don't allow keeping its imagery
+    fetch = tiler.get_image if source == "satellite" else _cached_fetch(tiler, source)
 
     def get_image(tile):
         for delay in TILE_RETRY_DELAYS:
@@ -418,7 +520,8 @@ def _setup_map(route: Route, context: list[tuple[Route, str]], settings):
     if projection != "mercator":
         center_lon, center_lat, _ = spherical_center(lon, lat)
         other = ccrs.Orthographic if projection == "orthographic" else ccrs.AzimuthalEquidistant
-        axes_proj = other(center_lon, center_lat, globe=axes_proj.globe)
+        # a sphere, as the tiles': cartopy draws these off by kilometres on an ellipsoid
+        axes_proj = other(center_lon, center_lat, globe=ccrs.Mercator.GOOGLE.globe)
     # crs that route/label lon/lat coordinates are given in -- must share axes_proj's
     # globe (a sphere for tile CRSs, the WGS84 ellipsoid otherwise), or every plotted
     # point comes out shifted by tens of km north/south of the tiles.
@@ -452,7 +555,11 @@ def _setup_map(route: Route, context: list[tuple[Route, str]], settings):
         else:
             _fill_caps(ax, settings.tiles, int(settings.figsize[0] * settings.dpi))
             # resample on a grid as fine as the output, not cartopy's coarse default
-            ax.add_image(tiler, min(zoom, 6), regrid_shape=int(settings.figsize[0] * settings.dpi))
+            # beyond zoom 6 only for a view that stays within a few hundred tiles
+            tile = np.ptp(tiler.crs.x_limits) / 2 ** zoom
+            if np.ptp(ax.get_xlim()) * np.ptp(ax.get_ylim()) / tile ** 2 > MAX_VIEW_TILES:
+                zoom = min(zoom, 6)
+            ax.add_image(tiler, zoom, regrid_shape=int(settings.figsize[0] * settings.dpi))
     else:
         ax.add_feature(cfeature.OCEAN, facecolor=theme["ocean"])
         ax.add_feature(cfeature.LAND, facecolor=theme["land"])
@@ -477,6 +584,7 @@ def _setup_map(route: Route, context: list[tuple[Route, str]], settings):
                 alpha=0.5, transform=proj, zorder=2)
 
     add_title(fig, settings)
+    add_logo(fig, settings)
     add_credit(fig, settings)
 
     return fig, ax, proj, axes_proj, theme, fig_aspect

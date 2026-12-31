@@ -1,15 +1,13 @@
-"""The application's icon, drawn with matplotlib: a "t" traced like a trip, on a
-globe, crossed by a flight.
+"""The logo, drawn with matplotlib: a "t" traced like a trip, on a globe,
+crossed by a flight. It is the application's icon and signs the maps.
 
-    python packaging/logo.py icon.png
+    python tripflow/logo.py icon.png
 
-The build (tripflow.spec) draws it itself; no image is kept in the repository."""
+It is drawn when needed; no image is kept in the repository."""
 
 import sys
 
 import numpy as np
-from matplotlib.figure import Figure
-from matplotlib.patches import Circle, FancyBboxPatch
 
 NIGHT, GLOBE, TRAIL, STOP, LIGHT = "#111827", "#1f3a5f", "#b45cff", "#9400d3", "#f9fafb"
 
@@ -21,6 +19,10 @@ def _bezier(start, control, end, n=300):
 
 def save(path, size=1024):
     """Write the icon as a transparent PNG of size x size pixels."""
+    # here, not above: the server imports this module and must not load matplotlib
+    from matplotlib.figure import Figure
+    from matplotlib.patches import Circle, FancyBboxPatch
+
     fig = Figure(figsize=(size / 100, size / 100), dpi=100)
     ax = fig.add_axes([0, 0, 1, 1])
     ax.set_xlim(0, 1)

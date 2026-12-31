@@ -37,10 +37,13 @@ Each `[[name]]` under `[trips]` is a trip:
 ```
 
 A trip needs at least two stops, one `address = label` per line. The label is
-optional, and an address can appear more than once.
+optional, and an address can appear more than once. A stop can also be written
+as coordinates, latitude then longitude in decimal degrees:
+`48.8584, 2.2945 = Paris`. It is used as is, without looking anything up.
 
 `active` under `[trips]` picks the trip to animate; the others are drawn still,
-in the background. Without it, each trip is rendered in turn.
+in the background. Without it, each trip is rendered, several at a time
+(`jobs` in `[rendering]`).
 
 ## Ways of travelling
 
@@ -48,8 +51,10 @@ in the background. Without it, each trip is rendered in turn.
 
 - `flight` (the default): a great-circle arc, slightly bowed to tell a flight
   from its way back;
-- `driving`, `walking`, `cycling`: real roads. If no route is found, a straight
-  line is drawn and a warning says so.
+- `driving`, `walking`, `cycling`: real roads. Between two stops that no road
+  connects, a straight line is drawn and a warning says so. If the road server
+  can't be reached, the request is tried a few times, then the run stops with an
+  error.
 
 ## Background map
 
@@ -61,7 +66,8 @@ or `none` (plain land and sea) force one.
 
 On Blue Marble, the trail is yellow unless you choose a theme or a trip color.
 
-The source of the map is credited in the lower left corner of images and videos.
+The source of the map is credited in the lower left corner of images and videos,
+and tripflow's logo signs the upper left one (`show_logo = False` removes it).
 
 ## Themes
 
@@ -82,10 +88,10 @@ change one, under `[themes]`:
 
 ## Projections
 
-With `projection = auto`, regional trips are drawn in Mercator and long ones on a
-globe, which turns to follow the traveller in animations. A still image covering
-more than a hemisphere uses an azimuthal view. `mercator`, `orthographic` and
-`azimuthal` force one.
+With `projection = auto`, trips are drawn on a globe, whatever their length and
+way of travelling. It turns to follow the traveller of a long trip and stays
+still over a short one. A still image covering more than a hemisphere uses an
+azimuthal view. `mercator`, `orthographic` and `azimuthal` force one.
 
 The [gallery](../gallery.md#projections) compares them.
 
@@ -97,10 +103,15 @@ and returns to the overview (`overview`). `duration` is the travel time, without
 the pauses. `follow = True` keeps the camera on the traveller instead, with a
 view `follow_window_km` wide.
 
+The overview fits all the trips shown, so it is the same whichever one is
+animated. On a globe, the camera never gets wider than that: on a long flight, it
+follows the traveller, and both ends are not always in sight.
+
 (settings-of-your-computer)=
 ## Settings of your computer
 
-The default mode, the routing servers and the geocoding options can be set once
+The default mode, the routing servers, the geocoding options and the number of
+trips rendered at once can be set once
 for all configs, with the **⚙** button of the [application](app.md) or in the settings
 file:
 
@@ -120,6 +131,13 @@ environment variable changes it. A config or a flag overrides these settings.
 [routing]
     mode = driving
 ```
+
+## Map tiles
+
+OpenStreetMap and Blue Marble tiles are kept in the cache folder of your computer
+(on macOS, `~/Library/Caches/tripflow/tiles`), for as long as their server says,
+and used again. The folder can be deleted at any time. Satellite imagery is
+downloaded at each run.
 
 (geocoding-cache)=
 ## Geocoding cache

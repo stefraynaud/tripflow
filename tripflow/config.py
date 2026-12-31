@@ -59,6 +59,7 @@ CLI_TO_CONFIG = {
     "title": ("appearance", "title", "title"),
     "title_fontsize": ("appearance", "title", "title_fontsize"),
     "show_progress": ("appearance", "show_progress"),
+    "show_logo": ("appearance", "show_logo"),
     "user_agent": ("geocoding", "user_agent"),
     "lang": ("geocoding", "lang"),
     "mode": ("routing", "mode"),
@@ -71,11 +72,12 @@ CLI_TO_CONFIG = {
     "hold": ("timing", "hold"),
     "hold_labeled_only": ("timing", "hold_labeled_only"),
     "overview": ("timing", "overview"),
+    "jobs": ("rendering", "jobs"),
     "trip": ("trips", "active"),
     "output": ("general", "output"),
 }
 
-FLAT_SECTIONS = ("geocoding", "routing", "timing")
+FLAT_SECTIONS = ("geocoding", "routing", "timing", "rendering")
 
 ROAD_MODES = ("driving", "walking", "cycling")
 
