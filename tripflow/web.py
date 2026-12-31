@@ -39,6 +39,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from .config import (describe_configspec, load_config, read_config_values, read_user_settings,
                      user_settings_path, write_config, write_user_settings)
+from .batch import exit_with_parent
 from .pipeline import run
 
 DEFAULT_PORT = 8765
@@ -74,6 +75,7 @@ class _QueueLogHandler(logging.Handler):
 def _worker(events, values: dict, config_path: Path, mode: str, draft: bool) -> None:
     """Body of the render process: a separate process so that a run can be
     cancelled, and so that matplotlib never runs in a server thread."""
+    exit_with_parent()
     logging.basicConfig(level=logging.INFO, handlers=[_QueueLogHandler(events)], force=True)
     for library in ("matplotlib", "PIL"):  # their progress notes mean nothing to the page's reader
         logging.getLogger(library).setLevel(logging.WARNING)
@@ -85,10 +87,13 @@ def _worker(events, values: dict, config_path: Path, mode: str, draft: bool) -> 
     def started(name: str, position: int, count: int) -> None:
         events.put({"type": "trip", "name": name, "position": position, "count": count})
 
+    def batch_progress(done: int, count: int, share: float) -> None:
+        events.put({"type": "batch", "done": done, "count": count, "share": share})
+
     try:
         for output in run(load_config(values), config_path=config_path, snapshot=mode == "snapshot",
                           dry_run=mode == "check", progress=progress, started=started,
-                          draft=draft):
+                          draft=draft, parallel=True, batch_progress=batch_progress):
             if output is not None:
                 path = output.resolve()
                 events.put({"type": "output", "path": str(path), "name": path.name,
@@ -107,8 +112,8 @@ class Job:
         self.id = job_id
         self.events: list[dict] = []
         self._queue = context.Queue()
-        self.process = context.Process(target=_worker, args=(self._queue, values, config_path, mode, draft),
-                                       daemon=True)
+        # not a daemon, which could not start the processes of a parallel run
+        self.process = context.Process(target=_worker, args=(self._queue, values, config_path, mode, draft))
         self.process.start()
 
     def poll(self) -> bool:

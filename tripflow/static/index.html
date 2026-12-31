@@ -248,7 +248,7 @@ const TABS = { general: "output" };
 
 // What the page calls the keys of the specs; a key that isn't here keeps its name.
 const NAMES = {
-  active: "trip to animate", mode: "travel by", color: "trail color", output: "output file",
+  jobs: "trips rendered at once", active: "trip to animate", mode: "travel by", color: "trail color", output: "output file",
   tiles: "background map", projection: "map projection", zoom: "map detail level",
   padding: "margin around trips", figsize: "image size (inches)", dpi: "resolution (dpi)",
   bitrate: "video quality (kbps)", show_progress: "show distance", line_width: "line width",
@@ -844,6 +844,10 @@ function show(event) {
     Object.assign(activity, { position: event.position, count: event.count, frame: "",
       trip: event.count > 1 ? `${event.name} (${event.position}/${event.count})` : event.name });
     advance(0);
+    paintActivity();
+  } else if (event.type === "batch") {  // several trips rendered at once
+    Object.assign(activity, { trip: "", frame: `${event.done} of ${event.count} trips done` });
+    advance(event.share);
     paintActivity();
   } else if (event.type === "progress") {
     activity.frame = `frame ${event.done} / ${event.total}`;

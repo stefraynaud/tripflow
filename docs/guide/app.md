@@ -39,7 +39,8 @@ A run uses what is on screen, saved or not.
 - **Enter** adds a row, **↑** and **↓** reorder, **×** removes.
 - A folded trip sums itself up: number of stops, start, end and way of
   travelling.
-- **trip to animate** picks one trip; with *all trips*, each is rendered in turn.
+- **trip to animate** picks one trip; with *all trips*, each one is rendered,
+  several at a time.
 
 ## Settings
 
@@ -98,7 +99,8 @@ and **Save as…** write it.
 ## Settings of this computer
 
 **⚙** edits what belongs to your computer rather than to a trip: the default way
-of travelling, the routing servers, the language of the addresses.
+of travelling, the routing servers, the language of the addresses, and how many
+trips are rendered at once (lower it if the computer runs short of memory).
 
 ```{image} ../_static/img/settings.webp
 :alt: The dialog of the settings of this computer

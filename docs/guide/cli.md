@@ -10,7 +10,8 @@ only; the [full list](../reference/cli.md) is in the reference.
 ## Choosing what to render
 
 `--trip NAME` renders one trip. Without it, and without `trips.active` in the
-file, every trip is rendered in turn, each shown against the others. The output
+file, every trip is rendered, each shown against the others, several at a time:
+`--jobs` sets how many (`--jobs 1` for one after the other). The output
 name must then tell them apart:
 
 ```bash

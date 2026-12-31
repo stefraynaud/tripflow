@@ -2,6 +2,8 @@
 
 ## 2026.12.3
 
+- When there are several trips, they are rendered at the same time, up to three
+  by default ("trips rendered at once" in the settings, `--jobs`).
 - When the road server can't be reached, the request is tried again and the run
   then stops with an error, instead of drawing straight lines. A straight line is
   still drawn between stops that no road connects.

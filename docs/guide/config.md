@@ -40,7 +40,8 @@ A trip needs at least two stops, one `address = label` per line. The label is
 optional, and an address can appear more than once.
 
 `active` under `[trips]` picks the trip to animate; the others are drawn still,
-in the background. Without it, each trip is rendered in turn.
+in the background. Without it, each trip is rendered, several at a time
+(`jobs` in `[rendering]`).
 
 ## Ways of travelling
 
@@ -102,7 +103,8 @@ view `follow_window_km` wide.
 (settings-of-your-computer)=
 ## Settings of your computer
 
-The default mode, the routing servers and the geocoding options can be set once
+The default mode, the routing servers, the geocoding options and the number of
+trips rendered at once can be set once
 for all configs, with the **⚙** button of the [application](app.md) or in the settings
 file:
 

@@ -71,11 +71,12 @@ CLI_TO_CONFIG = {
     "hold": ("timing", "hold"),
     "hold_labeled_only": ("timing", "hold_labeled_only"),
     "overview": ("timing", "overview"),
+    "jobs": ("rendering", "jobs"),
     "trip": ("trips", "active"),
     "output": ("general", "output"),
 }
 
-FLAT_SECTIONS = ("geocoding", "routing", "timing")
+FLAT_SECTIONS = ("geocoding", "routing", "timing", "rendering")
 
 ROAD_MODES = ("driving", "walking", "cycling")
 

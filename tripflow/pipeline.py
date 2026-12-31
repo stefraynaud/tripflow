@@ -25,9 +25,10 @@ from pathlib import Path
 from configobj import ConfigObj
 
 from .config import build_settings, collect_trips
+from .batch import job_count, render_together
 from .geocode import geocode_steps, trip_cache_path
 from .globe import make_globe_animation
-from .model import Step, Trip
+from .model import Route, Step, Trip
 from .render import (AUTO_AZIMUTHAL_DEG, BLUEMARBLE_TRAIL, choose_projection, choose_tiles, make_animation,
                      make_snapshot, spherical_center)
 from .routing import add_overviews, build_route, build_timeline
@@ -44,17 +45,25 @@ def osrm_server(settings, mode: str) -> str:
     return {"walking": settings.osrm_url_walking, "cycling": settings.osrm_url_cycling}.get(mode, settings.osrm_url)
 
 
+def trip_route(settings, trip: Trip, steps: list[Step]) -> Route:
+    mode = trip.mode or settings.mode
+    return build_route(steps, mode, osrm_server(settings, mode), settings.points_per_100km,
+                       settings.arc_height, settings.osrm_timeout)
+
+
 def render_trip(settings, output_template: str, trips: dict[str, Trip], active_name: str, *,
                 config_path: Path | None = None, geocode_cache: Path | None = None,
                 snapshot: bool = False, dry_run: bool = False, keep_output_suffix: bool = False,
-                progress: Callable[[int, int], None] | None = None, draft: bool = False) -> Path | None:
+                progress: Callable[[int, int], None] | None = None, draft: bool = False,
+                routes: dict[str, Route] | None = None) -> Path | None:
     """Geocode, route and render one trip, the other trips being drawn as
     context. Returns the written file, or None on a dry run.
 
     A relative output path starts at the folder of `config_path`, if given.
     A snapshot turns a video/gif output path into a .png one, unless
     keep_output_suffix says the caller chose that path on purpose. A draft is
-    rendered faster, small and jerky, next to the real output (name_draft)."""
+    rendered faster, small and jerky, next to the real output (name_draft).
+    `routes` keeps the routes already built, by trip name, for the next calls."""
     for name, t in trips.items():
         t.active = (name == active_name)
     active_trip = trips[active_name]
@@ -104,10 +113,11 @@ def render_trip(settings, output_template: str, trips: dict[str, Trip], active_n
         settings.theme_colors = {**settings.theme_colors, "trail": active_trip.color, "point": active_trip.color}
 
     def route_of(trip: Trip, steps: list[Step]):
-        return build_route(steps, trip.mode or settings.mode,
-                           osrm_server(settings, trip.mode or settings.mode),
-                           settings.points_per_100km,
-                           settings.arc_height, settings.osrm_timeout)
+        if routes is None:
+            return trip_route(settings, trip, steps)
+        if trip.name not in routes:
+            routes[trip.name] = trip_route(settings, trip, steps)
+        return routes[trip.name]
 
     active_route = route_of(active_trip, active_steps)
     schedule = None
@@ -158,13 +168,19 @@ def render_trip(settings, output_template: str, trips: dict[str, Trip], active_n
 
 
 def run(cfg: ConfigObj, *, started: Callable[[str, int, int], None] | None = None,
+        parallel: bool = False, batch_progress: Callable[[int, int, float], None] | None = None,
         **options) -> Iterator[Path | None]:
     """Render what a validated config asks for: trips.active, else every
     configured trip.
 
     Lazily yields render_trip's result for each rendered trip, after calling
     started(name, position, number_of_trips); `options` are render_trip's
-    keyword arguments."""
+    keyword arguments.
+
+    With `parallel`, several trips are rendered at once (setting `jobs`), and
+    their results come as they are ready: batch_progress (see
+    batch.render_together) then replaces `started` and `progress`. A script
+    asking for it must be guarded by `if __name__ == "__main__":`."""
     settings = build_settings(cfg)
     output_template = settings.output
 
@@ -189,7 +205,23 @@ def run(cfg: ConfigObj, *, started: Callable[[str, int, int], None] | None = Non
             logger.warning("no --trip given, rendering all %d configured trips: %s",
                            len(trips), ", ".join(trips))
 
+    routes: dict[str, Route] = {}
+    jobs = min(job_count(settings.jobs), len(run_names))
+    # a single cache file for every trip can't be written by several processes
+    if parallel and jobs > 1 and not options.get("dry_run") and not options.get("geocode_cache"):
+        # addresses and roads first, one at a time: the public servers limit the
+        # rate of requests, and every trip is drawn on the others' maps
+        config_path = options.get("config_path")
+        for trip in (trips.values() if settings.show_context else [trips[n] for n in run_names]):
+            geocode_steps(trip.stops, settings.user_agent, settings.lang,
+                          trip_cache_path(config_path, trip.name))
+            routes[trip.name] = trip_route(settings, trip, trip.stops)
+        options.pop("progress", None)
+        yield from render_together(run_names, jobs, (settings, output_template, trips),
+                                   {**options, "routes": routes}, batch_progress)
+        return
+
     for position, name in enumerate(run_names, 1):
         if started:
             started(name, position, len(run_names))
-        yield render_trip(settings, output_template, trips, name, **options)
+        yield render_trip(settings, output_template, trips, name, routes=routes, **options)
