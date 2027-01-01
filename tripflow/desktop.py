@@ -50,8 +50,20 @@ def keep_font_cache() -> None:
         os.environ["MPLCONFIGDIR"] = str(Path(user_cache_dir("tripflow", appauthor=False)) / "matplotlib")
 
 
+def unblock_files(folder: Path) -> None:
+    """Windows marks the files extracted from a downloaded zip, and .NET, which
+    draws the window, then refuses to load the marked DLLs: remove the mark."""
+    for dll in folder.rglob("*.dll"):
+        try:
+            os.remove(f"{dll}:Zone.Identifier")  # where NTFS keeps the mark
+        except OSError:
+            pass  # not marked, or a folder that can't be written
+
+
 def main(argv: list[str] | None = None) -> None:
     keep_font_cache()  # first, for the render processes too
+    if getattr(sys, "frozen", False) and sys.platform == "win32":
+        unblock_files(Path(sys._MEIPASS))  # before the window loads .NET
     multiprocessing.freeze_support()  # the render process of a packaged app starts here
     # a windowed Windows executable has no console to write to
     for name in ("stdout", "stderr"):

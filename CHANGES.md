@@ -1,5 +1,10 @@
 # Changes
 
+## 2027.1.1
+
+- Windows application: it starts again when extracted from a downloaded zip. It
+  failed with `Failed to resolve Python.Runtime.Loader.Initialize`.
+
 ## 2026.12.3
 
 - Without a background map, the still image of a short trip is no longer off
