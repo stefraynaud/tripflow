@@ -12,6 +12,13 @@ The application is not signed, so your system warns before opening it:
   System Settings → Privacy & Security.
 - **Windows**: in the SmartScreen dialog, choose *More info*, then *Run anyway*.
 
+On Windows, `tripflow.exe` needs the `_internal` folder beside it: move the whole
+`tripflow` folder, and make a shortcut to the program if you like.
+
+If version 2026.12.3 stops with `Failed to resolve
+Python.Runtime.Loader.Initialize`, delete the extracted folder, open the
+properties of the zip, tick **Unblock**, and extract it again.
+
 ## Internet connection
 
 Making a map needs a connection: tripflow looks up addresses
